@@ -98,6 +98,9 @@
     max_acceleration: 2.0           # speed up / brake [m/s^2]: the most the rear tyres give on
                                     # the granite (sim test: 2.1-2.2 before they spin);
                                     # measure it on the real car with the IMU
+    # environment map for RViz (rviz:=true)
+    env_point_spacing: 0.05         # keep a lane / path point every this far [m]
+    env_obstacle_merge: 0.40        # ultrasonic hits closer than this are the same obstacle [m]
     # view camera buttons in the "AMR tasks" window (Chase / Free)
     camera_chase_back: 2.0          # chase camera this far behind the car [m]
     camera_chase_up: 1.0            # ... and this high above it [m]
@@ -106,10 +109,14 @@
     task2_speed: 1.1                # Task 2 speed: the fastest at which the worst-case
                                     # ultrasonic still sees the obstacle in time
                                     # (tools/lane_change_planner.py) [m/s]
+    task2_obstacles: 2              # Task 2 has two obstacles (course brief) ...
+    task2_final_speed: 3.0          # ... after going round both, drive to the finish at this [m/s]
     # Both can be changed in the "AMR tasks" window while the simulation runs.
     pp_lookahead_gain: 0.9          # Pure Pursuit look-ahead = gain x speed [s]
     pp_lookahead_min: 0.4           # [m]
     pp_lookahead_max: 1.2           # [m]
+    lane_change_controller: pure_pursuit # how the S is followed: heading (heading hold + curvature
+                                    # feed-forward, like in a lane) or pure_pursuit (+ feed-forward)
     steering_delay: 0.15            # servo + car response time, steer this much early [s]
     path_offset_gain: 0.05          # how strongly one camera result moves the lane line
     path_heading_gain: 0.01         # ... and turns it (the lane is straight: turn it slowly)
@@ -178,6 +185,8 @@
     lane_width: 0.419               # track layout: tape centre to tape centre [m] (world only)
     tape_width: 0.019               # black PVC insulation tape [m]
     tape_length: 10.0               # start line to finish line [m]
+    obstacle_type: box              # box (30 cm cardboard cube) or bag (soft, rounded,
+                                    # 36 x 26 x 34 cm); launch obstacle:=bag overrides it
     obstacle_1_x: 4.0               # Task 2 obstacles: box 1 in the right lane at this x,
     obstacle_2_x: 8.0               # box 2 in the left lane (put back at every Start) [m]
     obstacle_yaw_deg: 30.0          # obstacles turned by this angle (worst case for ultrasonic)

@@ -36,6 +36,9 @@ install(PROGRAMS scripts/ekf_localization.py
         DESTINATION lib/${PROJECT_NAME}
         RENAME ekf_localization)
 
+install(PROGRAMS scripts/environment_map.py
+        DESTINATION lib/${PROJECT_NAME}
+        RENAME environment_map)
 install(PROGRAMS scripts/node_monitor.py
         DESTINATION lib/${PROJECT_NAME}
         RENAME node_monitor)
@@ -51,7 +54,7 @@ install(PROGRAMS scripts/lane_detector.py
         DESTINATION lib/${PROJECT_NAME}
         RENAME lane_detector)
 
-install(DIRECTORY launch model config worlds
+install(DIRECTORY launch model config worlds rviz
         DESTINATION share/${PROJECT_NAME})
 
 ament_package()

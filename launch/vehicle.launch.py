@@ -98,6 +98,9 @@ def launch_setup(context):
     share = get_package_share_directory(PKG)
     params_path = os.path.join(share, 'config', 'parameters.yaml')
     params = load_params(params_path)
+    obstacle = LaunchConfiguration('obstacle').perform(context)
+    if obstacle:
+        params['obstacle_type'] = obstacle          # Task 2 obstacles: box or bag
 
     # The xacro reads config/parameters.yaml itself.
     robot_description = xacro.process_file(os.path.join(share, 'model', 'vehicle.xacro')).toxml()
@@ -168,6 +171,12 @@ def launch_setup(context):
                             parameters=[params_path, {'use_sim_time': True,
                                                       'show_window': show_window}],
                             output='screen'))
+    # Environment representation (5.3) in RViz: path, lane lines, obstacles as perceived
+    if LaunchConfiguration('rviz').perform(context) == 'true':
+        sensing.append(py_node('environment_map'))
+        sensing.append(Node(package='rviz2', executable='rviz2', output='log',
+                            arguments=['-d', os.path.join(share, 'rviz', 'environment.rviz')],
+                            parameters=[{'use_sim_time': True}]))
 
     return [
         gazebo, robot_state_publisher, spawn, bridge, vehicle_controller, *sensing,
@@ -190,5 +199,11 @@ def generate_launch_description():
                                           'by itself; false = drive it with keyboard_teleop'),
         DeclareLaunchArgument('headless', default_value='false',
                               description='true = run the Gazebo server without the GUI'),
+        DeclareLaunchArgument('obstacle', default_value='',
+                              description='Task 2 obstacles: box or bag (default: '
+                                          'obstacle_type in parameters.yaml)'),
+        DeclareLaunchArgument('rviz', default_value='false',
+                              description='true = RViz with the perceived environment '
+                                          '(path, lane lines, obstacles)'),
         OpaqueFunction(function=launch_setup),
     ])

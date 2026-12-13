@@ -130,7 +130,7 @@ def tape_models(p):
     return ''.join(out)
 
 
-def obstacle(name, x, y, yaw_deg):
+def box_obstacle(name, x, y, yaw_deg):
     return f'''
     <model name="{name}"><pose>{x} {y} 0.150 0 0 {math.radians(yaw_deg):.4f}</pose>
       <link name="link">
@@ -138,6 +138,31 @@ def obstacle(name, x, y, yaw_deg):
         <collision name="collision"><geometry><box><size>0.3 0.3 0.3</size></box></geometry></collision>
         <visual name="visual"><geometry><box><size>0.3 0.3 0.3</size></box></geometry>{mat((0.65, 0.48, 0.28), 0.9)}</visual>
       </link></model>'''
+
+
+def bag_obstacle(name, x, y, yaw_deg):
+    """A soft bag standing on the floor: rounded body (ellipsoid, no flat face for the
+    ultrasonic), a slumped top and a handle. 36 x 26 x 34 cm, 2 kg."""
+    fabric = mat((0.12, 0.16, 0.28), 0.95)
+    strap = mat((0.05, 0.05, 0.05), 0.9)
+    return f'''
+    <model name="{name}"><pose>{x} {y} 0.150 0 0 {math.radians(yaw_deg):.4f}</pose>
+      <link name="link">
+        <inertial><pose>0 0 0.02 0 0 0</pose><mass>2.0</mass><inertia><ixx>0.03</ixx><iyy>0.03</iyy><izz>0.03</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
+        <collision name="body_c"><pose>0 0 0.02 0 0 0</pose><geometry><ellipsoid><radii>0.13 0.18 0.17</radii></ellipsoid></geometry></collision>
+        <visual name="body"><pose>0 0 0.02 0 0 0</pose><geometry><ellipsoid><radii>0.13 0.18 0.17</radii></ellipsoid></geometry>{fabric}</visual>
+        <visual name="top"><pose>0.02 -0.03 0.15 0.2 0.1 0</pose><geometry><ellipsoid><radii>0.09 0.14 0.06</radii></ellipsoid></geometry>{fabric}</visual>
+        <visual name="pocket"><pose>-0.11 0.02 -0.02 0 0.15 0</pose><geometry><ellipsoid><radii>0.04 0.12 0.09</radii></ellipsoid></geometry>{fabric}</visual>
+        <visual name="handle"><pose>0 0 0.22 1.5708 0 0</pose><geometry><capsule><radius>0.008</radius><length>0.16</length></capsule></geometry>{strap}</visual>
+      </link></model>'''
+
+
+def obstacle(name, x, y, yaw_deg, kind):
+    """Task 2 obstacle: 'box' (30 cm cardboard cube) or 'bag' (parameters.yaml obstacle_type;
+    the brief says obstacles might be bags or cardboard boxes)."""
+    if kind not in ('box', 'bag'):
+        raise RuntimeError("obstacle_type must be 'box' or 'bag'")
+    return (box_obstacle if kind == 'box' else bag_obstacle)(name, x, y, yaw_deg)
 
 
 def hall_model(p):
@@ -408,8 +433,8 @@ def build_world(p, out_dir):
     {lights}
     {hall}
     {tape_models(p)}
-    {obstacle('obstacle_1_right_lane_4m', p['obstacle_1_x'], -lw / 2, p['obstacle_yaw_deg'])}
-    {obstacle('obstacle_2_left_lane_8m', p['obstacle_2_x'], lw / 2, -p['obstacle_yaw_deg'])}
+    {obstacle('obstacle_1_right_lane_4m', p['obstacle_1_x'], -lw / 2, p['obstacle_yaw_deg'], p['obstacle_type'])}
+    {obstacle('obstacle_2_left_lane_8m', p['obstacle_2_x'], lw / 2, -p['obstacle_yaw_deg'], p['obstacle_type'])}
   </world>
 </sdf>
 '''

@@ -350,6 +350,9 @@
     <xacro:steer_iface joint="front_right_steering_joint"/>
     <xacro:drive_iface joint="rear_left_wheel_joint"/>
     <xacro:drive_iface joint="rear_right_wheel_joint"/>
+    <!-- front wheels roll freely: read only, so /joint_states (and the TF for RViz) has them -->
+    <joint name="front_left_wheel_joint"><state_interface name="position"/></joint>
+    <joint name="front_right_wheel_joint"><state_interface name="position"/></joint>
   </ros2_control>
 
   <gazebo>

@@ -198,6 +198,9 @@ class AutonomousDriver(Node):
         self.steering_delay = float(p('steering_delay'))
         self.start_frames = int(p('start_frames'))
         self.heading_time = float(p('heading_time'))
+        self.task2_obstacles = int(p('task2_obstacles'))
+        self.final_speed = float(p('task2_final_speed'))
+        self.change_controller = str(p('lane_change_controller'))   # heading or pure_pursuit
         self.return_distance = float(p('lane_return_distance'))
         self.max_correction = math.radians(float(p('max_heading_correction_deg')))
         self.min_speed_steer = float(p('heading_min_speed'))
@@ -260,6 +263,7 @@ class AutonomousDriver(Node):
         self.path = LanePath(self.path.offset_gain, self.path.heading_gain, self.path.max_angle)
         self.start_results = []     # camera results collected while standing at the start
         self.lane = 0               # target lane: 0 = start lane, 1 = the lane to its left
+        self.changes = 0            # lane changes done (obstacles gone round) in this run
         self.change = None          # active LaneChange
         self.u_start = None
         self.u_last_camera = None
@@ -355,17 +359,25 @@ class AutonomousDriver(Node):
         x, y, yaw = self.pose
         u = self.path.along(x, y)
         target_speed = self.speed
+        if self.task == 2 and self.changes >= self.task2_obstacles and self.state == 'FOLLOW':
+            target_speed = self.final_speed      # both obstacles gone round: nothing left to
+                                                 # detect, drive to the finish at full speed
 
         if self.state == 'FOLLOW' and self.obstacle_u is not None:
             if self.obstacle_u - (u + self.sensor_x) <= self.change_start:
                 shift_now = self.lane * self.path.width
                 self.lane = 1 - self.lane
+                self.changes += 1
                 self.change = LaneChange(u, self.change_length, shift_now,
                                          self.lane * self.path.width)
                 self.passed_u = self.obstacle_u + self.obstacle_size
                 self.obstacle_u = None
                 self.set_state('CHANGE')
         elif self.state == 'CHANGE' and self.change.done(u):
+            self.get_logger().info(
+                f'Lane change done: {100 * (self.path.side(x, y) - self.change.s1):+.1f} cm from '
+                f'the new lane centre, heading {math.degrees(wrap(yaw - self.path.theta)):+.1f} deg, '
+                f'lane width {100 * self.path.width:.1f} cm')
             self.change = None
             self.u_last_camera = u
             self.set_state('FOLLOW')
@@ -383,7 +395,7 @@ class AutonomousDriver(Node):
                 self.drive(0.0, 0.0)
                 return
 
-        if self.state == 'CHANGE':
+        if self.state == 'CHANGE' and self.change_controller == 'pure_pursuit':
             steering = self.pure_pursuit(x, y, yaw, u)
         else:
             steering = self.heading_hold(x, y, yaw, u)
@@ -397,19 +409,24 @@ class AutonomousDriver(Node):
         return self.lane * self.path.width, 0.0, 0.0
 
     def heading_hold(self, x, y, yaw, u):
-        """In a lane: hold the heading with the IMU (EKF yaw, smooth: no wobble).
+        """Follow the planned curve (straight lane, or the S of a lane change) by holding the
+        heading with the IMU (EKF yaw, smooth: no wobble).
+        On the S the wanted heading is the S's direction and the S's curvature is fed forward
+        (steered `steering_delay` early for the servo), so the car turns with the curve.
         The wanted heading is the lane direction, turned a little to bring the car back to
         the lane centre over `return_distance` (1 deg for every ~2.6 cm off, at most
         `max_heading_correction`). The lane line itself moves only slowly with the camera,
         so one bad camera frame never reaches the steering."""
-        s, _, _ = self.target(u)
+        s, slope, _ = self.target(u)
         off = self.path.side(x, y) - s                      # + = left of the lane centre
         correction = max(-self.max_correction,
                          min(self.max_correction, math.atan(off / self.return_distance)))
-        heading_error = wrap(self.path.theta - correction - yaw)
-        # turn at heading_error / heading_time: steering for that yaw rate at this speed
+        heading_error = wrap(self.path.theta + math.atan(slope) - correction - yaw)
         v = max(abs(self.speed_meas), self.min_speed_steer)
-        yaw_rate = heading_error / self.heading_time
+        # the steering acts `steering_delay` later: feed forward the curvature there
+        _, _, curvature_ff = self.target(u + v * self.steering_delay)
+        # turn at heading_error / heading_time: steering for that yaw rate at this speed
+        yaw_rate = curvature_ff * v + heading_error / self.heading_time
         steering = math.atan(self.wheelbase * yaw_rate / v)
         return max(-self.max_steer, min(self.max_steer, steering))
 

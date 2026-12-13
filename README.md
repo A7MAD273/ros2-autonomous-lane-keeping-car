@@ -19,7 +19,7 @@ the test hall.
 |---|---|
 | Car | wheelbase 0.26 m, track 0.21 m, 85 mm wheels, rear-wheel drive (2 motors), servo steering ±25° |
 | Sensors | camera 640×480 @ 30 Hz (OV5647 noise + lens distortion), HC-SR04 ultrasonic 16 Hz (worst-case model), MPU6050 IMU 100 Hz, rear wheel encoders |
-| Speeds | Task 1 up to 3 m/s, Task 2 1.1 m/s by default (both set with sliders) |
+| Speeds | Task 1 3 m/s (4.2 s); Task 2 1.1 m/s round the obstacles, then 3 m/s to the finish (8.6 s); set with sliders |
 | World | indoor hall like the real test floor: polished granite with glare, grout lines, dirt |
 
 ## Contents
@@ -69,6 +69,8 @@ Then press **Start Task 1** or **Start Task 2** in the "AMR tasks" window.
 | `autonomous` | `true` | `false`: no driver, drive with `ros2 run amr_ackermann_sim keyboard_teleop` |
 | `headless` | `false` | `true`: no Gazebo window (tests) |
 | `task` | `2` | lane the car is spawned in at launch |
+| `rviz` | `false` | `true`: RViz with the perceived environment (see below) |
+| `obstacle` | `obstacle_type` | `box` (30 cm cardboard cube) or `bag` (soft, rounded, 36 × 26 × 34 cm) |
 | `world` | test hall | another `.sdf` world, e.g. the old outdoor course `worlds/track.sdf` |
 
 ## The Gazebo window
@@ -116,6 +118,18 @@ the same vanishing point.
 
 ![lane features](docs/lane_features_example.jpg)
 
+### Environment representation: RViz (`environment_map`, `rviz:=true`)
+
+What the car has perceived, in the odom frame: the path it drove (EKF), the lane lines and
+lane centre the camera saw (placed with the EKF pose at the image time), and the obstacles the
+ultrasonic confirmed (or that the car changed lane for), kept for the whole run. Only
+perception results are used, never Gazebo's positions, so it shows what the car knows. The map
+starts again at every Start. Config: `rviz/environment.rviz`.
+
+For comparison, the real tapes of the task are drawn faint grey (namespace "ground truth (sim
+only)"), placed with the EKF pose at the start. The car is drawn from the URDF with its Gazebo
+colours (`/env/car`).
+
 ### Localization: EKF (`ekf_localization`)
 
 An Extended Kalman Filter fuses the wheel encoders (distance) with the IMU gyro (heading).
@@ -139,6 +153,10 @@ The wheels' turn rate is trusted less than the gyro, because the tyres slip.
   sideways acceleration below the no-slip limit on μ = 0.6, and the length that keeps the
   steering within 75 % of its range. The S starts early enough to end before the box. It is
   followed with curvature feed-forward (steered 0.15 s early for the servo) plus Pure Pursuit.
+  The in-lane heading controller can follow it too (`lane_change_controller: heading`): it keeps
+  a bit further from the centre tape at 1.1 m/s, but lags the S at 2 m/s and above.
+* **After both obstacles** (Task 2 has two), nothing is left to detect, so the car speeds up to
+  `task2_final_speed` (3 m/s) for the finish.
   After going round a box, the ultrasonic is ignored until the car has passed it. Otherwise its
   corner, seen from the next lane, would look like a new box.
 * **Speed: PI on the encoder speed.** Acceleration and braking are limited to 2 m/s², the most the
@@ -155,6 +173,10 @@ noise, and boxes turned 30°. At 1.1 m/s, 99 % of runs confirm the box 1.72 m ah
 just enough for the reaction time, the 1.51 m S and a 10 cm margin. Faster speeds can be chosen
 with the slider; the window then shows a warning.
 
+For a **bag** (`obstacle:=bag`) the rounded fabric gives fewer echoes: 99 % of runs confirm it
+1.74 m ahead at 1.0 m/s and only 1.66 m at 1.1 m/s, so with bags the safe Task 2 speed is
+**1.0 m/s** (9.4 s).
+
 ### Motor control (`vehicle_controller`, C++)
 
 Converts the bicycle command (`/velocity`, `/steering_angle`) into the wheel commands:
@@ -166,7 +188,10 @@ If no command arrives for 0.5 s, the car stops and straightens.
 
 ## Nodes and topics
 
-![architecture](docs/architecture.png)
+The live ROS 2 graph (like rqt_graph), drawn with `python3 tools/ros_graph.py media/rqt_graph.png`
+while the simulation runs:
+
+![rqt_graph](media/rqt_graph.png)
 
 | Node | Runs on | In | Out |
 |---|---|---|---|
@@ -179,6 +204,7 @@ If no command arrives for 0.5 s, the car stops and straightens.
 | `wheel_encoders` | robot (its odometry part) | `/joint_states` | `/wheel_encoders` (counts), `/odom/wheel` |
 | `task_panel` | sim only | buttons, `/task/request` | `/task/start`, `/task/speeds`, Gazebo `set_pose`, `/gui/track` |
 | `node_monitor` | sim only | `/proc` | `/monitor/image` |
+| `environment_map` | sim only (RViz) | `/odom/filtered`, `/lane/measurement`, `/obstacle/distance`, `/driver/state` | `/env/path`, `/env/markers` |
 
 On the real car, `/task/start` comes from a start button, `ultrasonic_sensor` is the HC-SR04
 driver and `wheel_encoders` counts the real encoder ticks.
@@ -194,9 +220,9 @@ launch again (`--symlink-install`).
 | Car | `wheelbase`, `track_width`, `wheel_radius`, masses, `max_steering_angle`, `max_velocity` (3 m/s), `max_wheel_effort` |
 | Sensors | camera pose / FOV / noise / distortion, ultrasonic cone, rate and worst-case dropout and ghost settings, IMU noise and bias, encoder resolution |
 | Lane detection | `lane_*` (down-scale, glare level, score weights, tracking, smoothing) |
-| Driving | `task1_speed`, `task2_speed`, `max_acceleration`, `speed_kp`, `speed_ki`, `heading_time`, `lane_return_distance`, `max_heading_correction_deg`, `pp_lookahead_*`, `steering_delay` |
+| Driving | `task1_speed`, `task2_speed`, `task2_final_speed`, `lane_change_controller`, `max_acceleration`, `speed_kp`, `speed_ki`, `heading_time`, `lane_return_distance`, `max_heading_correction_deg`, `pp_lookahead_*`, `steering_delay` |
 | Lane change | `lane_change_shift`, `lane_change_steering_use`, `lane_change_reaction_time`, `lane_change_margin`, `obstacle_size` |
-| World | tape and lane sizes, `obstacle_1_x`, `obstacle_2_x`, `obstacle_yaw_deg`, floor texture, glare, lights, `floor_friction` |
+| World | tape and lane sizes, `obstacle_type` (box / bag), `obstacle_1_x`, `obstacle_2_x`, `obstacle_yaw_deg`, floor texture, glare, lights, `floor_friction` |
 | View | `camera_chase_back`, `camera_chase_up`, `camera_chase_gain` |
 
 The masses, wheel torque and servo numbers are defaults until the real car is weighed and measured.
@@ -204,8 +230,9 @@ The masses, wheel torque and servo numbers are defaults until the real car is we
 ## Tools
 
 ```bash
-python3 tools/record_ultrasonic.py      # drive at the first box and save the ultrasonic scans
-python3 tools/lane_change_planner.py    # worst-case detection distance -> fastest safe task2_speed
+python3 tools/record_ultrasonic.py      # (launch with autonomous:=false) drive at box 1, save the scans
+python3 tools/lane_change_planner.py us_scans.json   # worst-case detection -> fastest safe task2_speed
+python3 tools/ros_graph.py media/rqt_graph.png       # node / topic graph for the report
 ```
 
 ## Troubleshooting
