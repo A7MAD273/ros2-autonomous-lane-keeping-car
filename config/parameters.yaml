@@ -1,0 +1,206 @@
+# =====================================================================================
+#  THE ONE FILE TO EDIT.  Every number of the car, its sensors and its software is here.
+#  The car model (model/vehicle.xacro), the launch file and every node read this file,
+#  so after a change just launch again (built with --symlink-install): no code changes.
+#  SI units (m, kg, rad, s, N*m) unless the name ends in _deg. Write real numbers with a
+#  decimal point (0.0, 30.0).
+# =====================================================================================
+/**:
+  ros__parameters:
+    # ---------------- Geometry (design tables) ----------------
+    wheelbase: 0.26          # L, front axle to rear axle [m]
+    track_width: 0.21        # T, centre-to-centre of left/right wheels [m]
+    kingpin_spacing: 0.175   # T_kp, distance between the two steering pivots [m]
+    front_overhang: 0.05     # o_f, front axle to front bumper [m]
+    rear_overhang: 0.03      # o_r, rear axle to rear bumper [m]
+    wheel_radius: 0.0425     # 85 mm wheels, front and rear [m]
+    wheel_width: 0.04        # gives overall width T + wheel_width = 0.25 m [m]
+
+    # ---------------- Chassis (physics box) ----------------
+    chassis_width: 0.13      # narrow enough for the front wheels to steer +-25 deg [m]
+    chassis_height: 0.04     # [m]
+
+    # ---------------- Masses (DEFAULTS, please confirm with the real build) ----------------
+    chassis_mass: 1.5        # chassis + electronics + battery + motors [kg]
+    wheel_mass: 0.06         # each wheel [kg]
+
+    # ---------------- Steering servo ----------------
+    max_steering_angle: 0.436332            # +-25 deg, limit of each front wheel [rad]
+    max_steering_angular_velocity: 5.0      # servo speed, ~0.2 s / 60 deg [rad/s]
+    max_steering_effort: 1.0                # servo torque [N*m]
+
+    # ---------------- Rear drive motors ----------------
+    max_velocity: 3.0        # max wheel ground speed: 280 rpm motor, 2.5 step-up, 85 mm wheel [m/s]
+    max_wheel_effort: 0.4    # max torque at each rear wheel [N*m]
+
+    # ---------------- vehicle_controller (Ackermann) ----------------
+    command_timeout: 0.5     # stop / straighten if no command for this long [s]
+    publish_rate: 50.0       # wheel command rate [Hz]
+
+    # ---------------- Keyboard teleop ----------------
+    teleop_speed_step: 0.1          # per key press [m/s]
+    teleop_steering_step_deg: 0.5   # per key press [deg]
+
+    # ---------------- Start pose ----------------
+    start_line_gap: 0.03     # front bumper this far behind the start line [m]
+
+    # ---------------- Camera (Raspberry Pi Camera v1.3, OV5647) ----------------
+    camera_ahead_of_bumper: 0.015   # lens ahead of the front bumper, on an arm [m]
+    camera_height: 0.18             # lens above the ground [m]   (same on the real car!)
+    camera_pitch_deg: 24.0          # tilted down [deg]           (same on the real car!)
+    camera_hfov_deg: 54.0           # horizontal field of view [deg]
+    camera_image_width: 640         # [px]
+    camera_image_height: 480        # [px]
+    camera_rate: 30.0               # [Hz]
+    camera_noise_std: 0.012         # pixel noise, fraction of full scale (~3/255)
+    camera_k1: -0.12                # lens distortion (Brown model), mild barrel
+    camera_k2: 0.03
+    camera_k3: 0.0
+    camera_p1: 0.001
+    camera_p2: -0.0005
+
+    # ---------------- Ultrasonic (HC-SR04) on the front bumper ----------------
+    ultrasonic_height: 0.0675       # above the ground [m]
+    ultrasonic_fov_deg: 15.0        # beam width [deg]
+    ultrasonic_rays: 9              # rays used to model the beam
+    ultrasonic_min_range: 0.02      # [m]
+    ultrasonic_max_range: 4.0       # [m]
+    ultrasonic_rate: 16.0           # [Hz]
+    ultrasonic_noise_std: 0.003     # [m]
+    # Worst case (bad conditions); the lane-change distance is measured with these on
+    ultrasonic_worst_case: true
+    ultrasonic_noise_rel: 0.01      # extra noise = 1 % of the distance
+    ultrasonic_dropout_near: 0.05   # chance a reading is lost, obstacle close
+    ultrasonic_dropout_far: 0.90    # chance a reading is lost, obstacle at max range
+    ultrasonic_dropout_angle: 0.5   # + this x sin(face angle): angled faces reflect away
+    ultrasonic_ghost_prob: 0.02     # chance of a random false reading
+
+    # ---------------- IMU (MPU6050) ----------------
+    imu_x: 0.13                     # ahead of the rear axle [m]
+    imu_rate: 100.0                 # [Hz]
+    imu_gyro_noise_std: 0.0009      # [rad/s]
+    imu_gyro_bias: 0.0005           # [rad/s]
+    imu_gyro_bias_std: 0.0001       # [rad/s]
+    imu_accel_noise_std: 0.04       # [m/s^2]
+    imu_accel_bias: 0.02            # [m/s^2]
+    imu_accel_bias_std: 0.005       # [m/s^2]
+
+    # ---------------- Wheel encoders (rear wheels) ----------------
+    encoder_resolution: 0.0007      # wheel travel per count [m]
+    encoder_speed_window: 6         # samples used for the speed (one sample = 10 ms)
+
+    # ---------------- Obstacle detection (ultrasonic) ----------------
+    obstacle_detection_range: 3.9   # report obstacles closer than this [m]
+    obstacle_confirm_count: 3       # readings in a row needed
+    obstacle_median_window: 3       # median filter length
+
+    # ---------------- Autonomous driving (5.5): Pure Pursuit + PI speed ----------------
+    max_acceleration: 2.0           # speed up / brake [m/s^2]: the most the rear tyres give on
+                                    # the granite (sim test: 2.1-2.2 before they spin);
+                                    # measure it on the real car with the IMU
+    # view camera buttons in the "AMR tasks" window (Chase / Free)
+    camera_chase_back: 2.0          # chase camera this far behind the car [m]
+    camera_chase_up: 1.0            # ... and this high above it [m]
+    camera_chase_gain: 0.1          # how fast it catches up each frame (0..1, smooth)
+    task1_speed: 3.0                # Task 1 top speed (reached only if the no-slip ramp allows) [m/s]
+    task2_speed: 1.1                # Task 2 speed: the fastest at which the worst-case
+                                    # ultrasonic still sees the obstacle in time
+                                    # (tools/lane_change_planner.py) [m/s]
+    # Both can be changed in the "AMR tasks" window while the simulation runs.
+    pp_lookahead_gain: 0.9          # Pure Pursuit look-ahead = gain x speed [s]
+    pp_lookahead_min: 0.4           # [m]
+    pp_lookahead_max: 1.2           # [m]
+    steering_delay: 0.15            # servo + car response time, steer this much early [s]
+    path_offset_gain: 0.05          # how strongly one camera result moves the lane line
+    path_heading_gain: 0.01         # ... and turns it (the lane is straight: turn it slowly)
+    # in a lane: heading hold on the IMU, the camera only nudges the wanted heading
+    heading_time: 0.3               # heading error is removed at error / heading_time [s]
+    lane_return_distance: 1.5       # the car comes back to the lane centre over ~this [m]
+                                    # (1 deg of heading for every 2.6 cm off)
+    max_heading_correction_deg: 3.0 # the camera never turns the wanted heading more [deg]
+    heading_min_speed: 0.3          # below this, steer as if at this speed [m/s]
+    start_frames: 15                # camera results averaged (median) before driving off
+    path_max_angle_deg: 10.0        # a camera result turned more than this from the lane line
+                                    # is not used (tape ends, finish line, wrong lines)
+    finish_overrun: 0.30            # stop with the front bumper this far past the finish [m]
+    camera_lost_distance: 1.5       # drive this far on the EKF alone, then stop [m]
+    speed_kp: 0.5                   # PI on the encoder speed
+    speed_ki: 1.0
+
+    # ---------------- Lane change (Task 2) ----------------
+    # The S length and its start distance are computed from these for the speed driven
+    # (autonomous_driver.plan_lane_change); at task2_speed: 1.51 m long, starts 1.72 m before.
+    obstacle_size: 0.40             # obstacle length along the lane + margin (box 30 cm) [m]
+    lane_change_steering_use: 0.75  # the S uses at most 75 % of the steering; the rest is
+                                    # for corrections (servo delay, the car is never exactly
+                                    # on the curve). At 100 % the car overshoots the new lane
+    lane_change_shift: 0.42         # sideways move = one lane [m]
+    lane_change_reaction_time: 0.1  # from detection to steering [s]
+    lane_change_margin: 0.10        # extra distance kept before the obstacle [m]
+
+    # ---------------- Lane detection (camera) ----------------
+    # No track sizes here on purpose: the detector compares the dark lines of each image with
+    # each other (thickness, darkness, length) and measures the lane width itself.
+    lane_lookahead: 0.6             # offset is reported this far ahead of the rear axle [m]
+    lane_downscale: 2               # process the image at 1/2 size
+    lane_roi_top_frac: 0.15         # ignore the top 15 % of the image (far away)
+    lane_blackhat_kernel_frac: 0.08 # "surrounding floor" window = 8 % of the image width
+    lane_glare_level: 240           # grey level treated as glare (0..255)
+    lane_min_segment_frac: 0.06     # shortest line piece = 6 % of the image height
+    lane_max_gap_frac: 0.10         # join line pieces across gaps up to 10 % of the height
+    lane_strong_ratio: 0.6          # a lane line scores >= 60 % of the best line in the image
+    lane_weight_thickness: 1.0      # score weights (relative)
+    lane_weight_darkness: 1.0
+    lane_weight_length: 1.0
+    lane_vp_tolerance_frac: 0.25    # the pair must meet within 25 % of the height of the horizon
+    lane_hold_frames: 5             # keep tracking through this many frames without a pair
+    lane_track_tolerance: 0.25      # a line may move this much between frames (fraction of width)
+    lane_smoothing: 0.5             # 0 = no smoothing of the output, 0.9 = heavy
+
+    # ---------------- Localization (EKF: IMU + wheel odometry) ----------------
+    ekf_process_accel_noise: 4.0        # (m/s^2)^2 * s
+    ekf_process_yaw_accel_noise: 20.0   # (rad/s^2)^2 * s
+    ekf_odom_speed_variance: 0.0004     # (m/s)^2
+    ekf_odom_yaw_rate_variance: 0.04    # (rad/s)^2, wheel slip makes this large
+    ekf_imu_yaw_rate_variance: 0.00001  # (rad/s)^2
+    ekf_gyro_bias_samples: 100          # gyro readings averaged at start-up (car still)
+    ekf_publish_tf: true                # publish odom -> base_link
+
+    # ---------------- Test hall (world built at launch by worlds/hall_world.py) ----------------
+    # Indoor hall like the real test floor: polished granite tiles, darker grout, dirt,
+    # ceiling panel lights and floor glare (made stronger than the real hall on purpose).
+    hall_x_min: -3.0                # hall walls [m]; the course runs from x = 0 to x = 10
+    hall_x_max: 13.0
+    hall_y_min: -3.0
+    hall_y_max: 4.0
+    hall_ceiling_height: 3.0        # [m]
+    task1_lane_centre_y: 2.0        # Task 1 lane centre [m]; Task 2 centre tape is at y = 0
+    lane_width: 0.419               # track layout: tape centre to tape centre [m] (world only)
+    tape_width: 0.019               # black PVC insulation tape [m]
+    tape_length: 10.0               # start line to finish line [m]
+    obstacle_1_x: 4.0               # Task 2 obstacles: box 1 in the right lane at this x,
+    obstacle_2_x: 8.0               # box 2 in the left lane (put back at every Start) [m]
+    obstacle_yaw_deg: 30.0          # obstacles turned by this angle (worst case for ultrasonic)
+    tape_roughness: 0.3             # PVC tape is glossy too (0 = mirror, 1 = matte)
+    floor_tile_size: 0.40           # square granite tiles [m]
+    floor_grout_width: 0.004        # gap between tiles [m]
+    floor_grout_brightness: 0.60    # grout colour = this * mean tile colour (darker grey)
+    # One grout line runs right beside the Task 2 centre tape (worst case): tape half width
+    # 9.5 mm + 3 mm gap + 2 mm half grout. Grout lines repeat every floor_tile_size.
+    floor_grout_line_y: 0.0145      # [m]
+    floor_grout_line_x: 0.0         # [m]
+    floor_roughness: 0.18           # polished granite: lower = sharper glare spots, higher = wider
+    floor_tile_brightness_jitter: 0.06   # +- brightness difference between tiles
+    floor_dirt_amount: 0.20         # 0 = clean, 1 = very dirty (dark patches)
+    floor_dirt_seed: 7              # change to get another dirt pattern
+    floor_texture_tiles: 4          # texture covers N x N tiles, then repeats
+    floor_texture_px_per_tile: 512  # texture resolution
+    floor_friction: 0.6             # rubber on polished granite
+    ceiling_light_size: 0.6         # square LED panels [m]
+    ceiling_light_spacing: 2.4      # panel grid spacing in x and y [m]
+    ceiling_light_brightness: 0.6   # diffuse light of each panel (0..1+)
+    ceiling_light_range: 7.0        # [m]
+    hall_ambient: 0.25              # ambient light level (0..1)
+    wall_granite_height: 2.6        # granite wall panels up to here, white band above [m]
+    wall_panel_width: 0.6           # granite wall panel size [m]
+    wall_panel_height: 0.9          # [m]
