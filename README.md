@@ -1,11 +1,8 @@
 # amr_ackermann_sim
 
-![Demo](media/demo.gif)
-
-
+![Task 2: the car goes round the first obstacle and starts the lane change for the second](media/demo.gif)
 
 [▶ Full video](media/demo.mp4)
-
 
 Gazebo Harmonic + ROS 2 Jazzy simulation of the MCT443s Ackermann-steered AMR, following the
 structure of [gazebo_ackermann_steering_vehicle](https://github.com/lucasmazzetto/gazebo_ackermann_steering_vehicle).
