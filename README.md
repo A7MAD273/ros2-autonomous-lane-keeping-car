@@ -247,3 +247,7 @@ The car itself only listens to `/task/start` (1, 2, 0 = stop), like a start butt
 * States: WAIT -> FOLLOW -> CHANGE -> FOLLOW ... -> STOP (or LOST if the camera is gone 1.5 m).
 
 Node/topic graph: `docs/architecture.png` (source `docs/architecture.dot`).
+
+## Demo
+
+[▶ Watch the demo video](media/demo.mp4)
