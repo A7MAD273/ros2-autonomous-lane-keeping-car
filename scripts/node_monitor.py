@@ -29,11 +29,11 @@ ROBOT = [('lane_detector', '/lane_detector'),
          ('obstacle_detector', '/obstacle_detector'),
          ('ekf_localization', '/ekf_localization'),
          ('autonomous_driver', '/autonomous_driver'),
+         ('wheel_encoders (odometry)', '/wheel_encoders'),
          ('vehicle_controller', '/vehicle_controller')]
 SIM = [('Gazebo server (physics)', 'gz sim'),
        ('Gazebo window (3D)', 'gz sim'),
        ('ultrasonic_sensor (simulated)', '/ultrasonic_sensor'),
-       ('wheel_encoders (simulated)', '/wheel_encoders'),
        ('ros_gz_bridge', 'parameter_bridge'),
        ('task_panel', '/task_panel'),
        ('node_monitor (this panel)', '/node_monitor')]

@@ -1,257 +1,222 @@
-# amr_ackermann_sim
+# Autonomous lane-keeping car (ROS 2 Jazzy + Gazebo Harmonic)
 
 ![Task 2: the car goes round the first obstacle and starts the lane change for the second](media/demo.gif)
 
 [▶ Full video](media/demo.mp4)
 
-Gazebo Harmonic + ROS 2 Jazzy simulation of the MCT443s Ackermann-steered AMR, following the
-structure of [gazebo_ackermann_steering_vehicle](https://github.com/lucasmazzetto/gazebo_ackermann_steering_vehicle).
-Scope: the car (geometry, mass, rear-wheel drive, servo steering), its Ackermann motion control,
-the course environment for Task 1 and Task 2, and keyboard teleop. No sensors.
+Simulation of the MCT443s Ackermann-steered AMR: a 1:10-size car with a camera, an ultrasonic
+sensor, an IMU and wheel encoders that drives two tasks by itself.
 
-## Requirements (Ubuntu 24.04, ROS 2 Jazzy, Gazebo Harmonic)
+* **Task 1:** follow a 40 cm lane, marked with black tape, for 10 m and stop after the finish line.
+* **Task 2:** two lanes with a box in each. When the ultrasonic sees a box, the car changes
+  lane and goes round it, then stops after the finish line.
 
-These packages are all needed; the build or launch fails without them:
+Everything that will run on the real car (lane detection, obstacle detection, EKF, driver,
+motor controller) runs here as ROS 2 nodes. Gazebo stands in for the car, its sensors and
+the test hall.
+
+| | |
+|---|---|
+| Car | wheelbase 0.26 m, track 0.21 m, 85 mm wheels, rear-wheel drive (2 motors), servo steering ±25° |
+| Sensors | camera 640×480 @ 30 Hz (OV5647 noise + lens distortion), HC-SR04 ultrasonic 16 Hz (worst-case model), MPU6050 IMU 100 Hz, rear wheel encoders |
+| Speeds | Task 1 up to 3 m/s, Task 2 1.1 m/s by default (both set with sliders) |
+| World | indoor hall like the real test floor: polished granite with glare, grout lines, dirt |
+
+## Contents
+
+1. [Quick start](#quick-start)
+2. [The Gazebo window](#the-gazebo-window)
+3. [How it works](#how-it-works)
+4. [Nodes and topics](#nodes-and-topics)
+5. [Parameters](#parameters)
+6. [Tools](#tools)
+7. [Troubleshooting](#troubleshooting)
+
+## Quick start
+
+Ubuntu 24.04, ROS 2 Jazzy, Gazebo Harmonic.
 
 ```bash
 sudo apt update
 sudo apt install -y \
   ros-jazzy-ros-gz ros-jazzy-gz-ros2-control \
   ros-jazzy-ros2-control ros-jazzy-ros2-controllers \
-  ros-jazzy-robot-state-publisher ros-jazzy-xacro ros-jazzy-ros2controlcli
+  ros-jazzy-robot-state-publisher ros-jazzy-xacro ros-jazzy-ros2controlcli \
+  python3-opencv python3-psutil
 ```
 
-## Build
-
-Keep the package inside a workspace `src` folder (do not build from your home folder, colcon
-would scan everything under it):
+Build (from a workspace folder that contains this package, never from your home folder):
 
 ```bash
-mkdir -p ~/amr_ws/src
-cp -r amr_ackermann_sim ~/amr_ws/src/
+mkdir -p ~/amr_ws/src && cd ~/amr_ws/src
+git clone https://github.com/A7MAD273/ros2-autonomous-lane-keeping-car.git amr_ackermann_sim
 cd ~/amr_ws
 source /opt/ros/jazzy/setup.bash
-colcon build
+colcon build --symlink-install
 ```
 
-## Run
-
-Terminal 1, simulation:
+Run:
 
 ```bash
 source /opt/ros/jazzy/setup.bash && source ~/amr_ws/install/setup.bash
-ros2 launch amr_ackermann_sim vehicle.launch.py          # car at the Task 2 start (right lane)
-ros2 launch amr_ackermann_sim vehicle.launch.py task:=1  # car at the Task 1 start
+ros2 launch amr_ackermann_sim vehicle.launch.py
 ```
 
-Terminal 2, keyboard control (must be its own terminal, it reads the keyboard):
+Then press **Start Task 1** or **Start Task 2** in the "AMR tasks" window.
 
-```bash
-source /opt/ros/jazzy/setup.bash && source ~/amr_ws/install/setup.bash
-ros2 run amr_ackermann_sim keyboard_teleop
-```
+| Launch argument | Default | |
+|---|---|---|
+| `autonomous` | `true` | `false`: no driver, drive with `ros2 run amr_ackermann_sim keyboard_teleop` |
+| `headless` | `false` | `true`: no Gazebo window (tests) |
+| `task` | `2` | lane the car is spawned in at launch |
+| `world` | test hall | another `.sdf` world, e.g. the old outdoor course `worlds/track.sdf` |
 
-| Key | Action |
+## The Gazebo window
+
+| Panel | What it shows |
 |---|---|
-| `w` / `s` or Up / Down | speed +/- 0.1 m/s, max 5 m/s (negative = reverse) |
-| `a` / `d` or Left / Right | steer left / right by 0.5 deg (always comes back to exactly 0) |
-| `space` | stop |
-| `c` | centre the steering |
-| `x` | stop and centre |
-| `q` | quit (the car stops) |
+| **AMR tasks** (own window) | a speed slider per task, **Start Task 1 / Start Task 2 / Stop**, **Camera: Chase / Free**, the car's state and speed |
+| **What the computer sees** (top left) | the lane detector's view: dark pixels, glare, line candidates, the chosen lane lines, offset / heading / width |
+| **Node load** (top centre) | CPU and memory of every node, once a second, split into "runs on the robot" and "simulation only" |
+| **Car camera** (top right) | the raw camera image |
 
-The letter keys work with the English or the Arabic keyboard layout (same physical keys).
-Click inside the teleop terminal so it has keyboard focus.
+* **Start** can be pressed any time, also after a run. The car brakes, is put back behind the
+  start line of that task, the boxes are put back in place, and the run starts again. No
+  relaunch is needed.
+* Above `task2_speed` the window warns that the worst-case ultrasonic may see the box too late.
+* **Chase** puts the view camera 2 m behind and 1 m above the car, turning with it. **Free**
+  is the normal mouse-controlled camera.
+* **Node load:** every Python node here receives the 1 kHz simulation clock (`/clock`), which
+  costs it about 30 % of a core by itself. The robot has no `/clock`, so the "on robot" column
+  leaves that out. Example: [docs/node_load_example.png](docs/node_load_example.png).
 
-Other launch arguments: `headless:=true` (no Gazebo GUI), `world:=/path/to/other.sdf`.
+Without the window:
+
+```bash
+ros2 topic pub --once /task/request std_msgs/Int32 "{data: 2}"                    # 1, 2, 0 = stop
+ros2 topic pub --once /task/speed_request std_msgs/Float64MultiArray "{data: [3.0, 1.1]}"
+```
 
 ## How it works
 
-```
-keyboard_teleop --/velocity [m/s], /steering_angle [rad]--> vehicle_controller
-vehicle_controller --/forward_velocity_controller/commands [rad/s]--> rear wheels (ros2_control, velocity)
-vehicle_controller --/forward_position_controller/commands [rad]---> front steering (ros2_control, position)
-```
+### Lane detection: OpenCV feature extraction (`lane_detector`)
 
-`vehicle_controller` takes a bicycle-model command (speed of the rear-axle centre and a centre
-steering angle, positive = left) and computes:
+No training and no track sizes. The lane is the strongest pair of dark lines that meet at
+the same vanishing point.
 
-* **Front wheels, ideal Ackermann about the king-pins:** R = L / tan(delta),
-  delta_in = atan(L / (R - T_kp/2)), delta_out = atan(L / (R + T_kp/2)).
-* **Rear wheels, electronic differential (two motors):** v_in = omega (R - T/2), v_out = omega (R + T/2), omega = v / R.
-* **Steering limit:** +-25 deg applies to each wheel. The inner wheel reaches 25 deg at a centre
-  angle of about 22 deg (outer wheel about 19.5 deg), so the centre command is clamped there.
-  Minimum turning radius of the rear-axle centre is about 0.65 m.
-* **Safety timeout:** if no command arrives for 0.5 s the car stops and straightens.
+1. Down-scale, remove lens distortion, mask glare.
+2. Black-hat morphology: how much darker each pixel is than the floor around it. Otsu's
+   threshold on that gives the dark-feature mask.
+3. Hough line segments, joined across glare gaps and refitted.
+4. Each line is scored on thickness, darkness and length, relative to the best line in the same
+   image. Tape is thicker, darker and longer than grout.
+5. Pair two strong lines whose intersection lies on the horizon, and track the pair from frame to frame.
+6. Project the pair onto the floor using the camera height and tilt. This gives the lane offset,
+   heading and width, time-stamped with the moment the image was taken.
 
-## Model (config/parameters.yaml)
+![lane features](docs/lane_features_example.jpg)
 
-**`config/parameters.yaml` is the only file with numbers in it.** The car model
-(`model/vehicle.xacro` loads it with `xacro.load_yaml`), the launch file (start pose) and every
-node (vehicle_controller, keyboard_teleop, sensors, lane and obstacle detection, EKF) read it.
-The code has no default values: a missing entry stops the node with a clear message.
-To change the car, edit the file and launch again (with `--symlink-install` no rebuild is
-needed; without it, rebuild first).
+### Localization: EKF (`ekf_localization`)
 
-`base_link` is the centre of the rear axle at axle height; x forward, y left.
+An Extended Kalman Filter fuses the wheel encoders (distance) with the IMU gyro (heading).
+State: [x, y, yaw, v, ω]. The gyro bias is measured at start-up while the car stands still.
+The wheels' turn rate is trusted less than the gyro, because the tyres slip.
 
-| Parameter | Value | Source |
-|---|---|---|
-| Wheelbase L | 0.26 m | design table |
-| Track width T | 0.21 m | design table |
-| King-pin spacing T_kp | 0.175 m (scrub s = 1.75 cm) | design table |
-| Overall length | 0.34 m (o_f = 5 cm, o_r = 3 cm) | design table |
-| Wheel diameter | 85 mm front and rear | design table |
-| Wheel width | 4 cm, so overall width = 0.25 m | derived from W_v and T |
-| Max steering angle | +-25 deg per wheel | design table |
-| Chassis | single plate 0.34 x 0.13 x 0.04 m | simplified |
-| Chassis mass | 1.5 kg | **default, please confirm** |
-| Wheel mass | 0.06 kg each | **default, please confirm** |
-| Max speed | 5.0 m/s | requested |
-| Max rear wheel torque | 0.4 N m per wheel | **default, please confirm** |
-| Steering servo | 5 rad/s, 1 N m | **default, please confirm** |
-| Tyre friction | mu = 1.0 | default |
+### Driving (`autonomous_driver`)
 
-Simplifications:
+* **Lane line on the floor.** Each camera result moves a lane line that is fixed in the odom
+  frame. The result is matched to where the car was when the image was taken. The line moves
+  slowly (small gains), so one bad frame never reaches the steering. The following results are
+  not used: a result halfway between two lanes, one turned more than 10° from the lane, and
+  results while braking after the finish line.
+* **Steering in a lane: heading hold on the IMU.** The wanted heading is the lane direction,
+  turned by at most 3° to bring the car back to the lane centre (1° for every ~2.6 cm off).
+  The steering removes the heading error in `heading_time`. The gyro is smooth, so the car
+  does not wobble. A car placed a little off or turned at the start is brought back by itself.
+* **Lane change (Task 2).** The obstacle detector confirms a box (median of 3 readings, 3 in a row).
+  The car then drives an S curve whose curvature starts and ends at 0:
+  `s = W (t − sin(2πt)/(2π))`. Its length is the longest of two: the length that keeps the
+  sideways acceleration below the no-slip limit on μ = 0.6, and the length that keeps the
+  steering within 75 % of its range. The S starts early enough to end before the box. It is
+  followed with curvature feed-forward (steered 0.15 s early for the servo) plus Pure Pursuit.
+  After going round a box, the ultrasonic is ignored until the car has passed it. Otherwise its
+  corner, seen from the next lane, would look like a new box.
+* **Speed: PI on the encoder speed.** Acceleration and braking are limited to 2 m/s², the most the
+  rear tyres give on the granite. The finish braking point is taken from the speed ramp, so the
+  car stops just after the line.
+* **States:** `IDLE → WAIT → FOLLOW ⇄ CHANGE → STOP → DONE`. `LOST` stops the car if the camera
+  has not seen the lane for 1.5 m.
 
-* **Steering-arm angle beta (18.6 deg) is not modelled.** The physical trapezoid linkage only
-  approximates Ackermann; in simulation each front wheel is commanded directly to its exact
-  Ackermann angle, which is what the linkage is designed to achieve (tan beta = (T_kp/2)/L
-  gives exactly 18.6 deg).
-* **The 2.4:1 belt step-up is not modelled.** The rear wheels take a wheel-speed command with a
-  torque limit, so only the wheel-side numbers (max speed, max wheel torque) matter.
+### Why Task 2 runs at 1.1 m/s
 
-## Test hall (default world, built from config/parameters.yaml)
+`tools/lane_change_planner.py` replays recorded ultrasonic scans through the worst-case HC-SR04
+model 5000 times. The model includes dropouts that grow with distance and angle, ghost readings,
+noise, and boxes turned 30°. At 1.1 m/s, 99 % of runs confirm the box 1.72 m ahead, which is
+just enough for the reaction time, the 1.51 m S and a 10 cm margin. Faster speeds can be chosen
+with the slider; the window then shows a warning.
 
-The default world is an indoor hall like the real test floor: polished granite tiles (texture
-cut from a photo of the real floor, 40 cm), darker grout, dirt patches, granite wall panels,
-a white tiled ceiling with square LED panels, wooden doors, a lift, exit signs. Floor glare is
-made stronger than in the real hall on purpose, and one grout line runs right beside the
-Task 2 centre tape (worst case for lane detection). `worlds/hall_world.py` builds it at every
-launch into `~/.cache/amr_ackermann_sim/hall/` from the "Test hall" section of
-`config/parameters.yaml` (tile size, grout, dirt, glare, lights, friction, hall size...).
-The old outdoor course is still there: `world:=<package share>/worlds/track.sdf`.
+### Motor control (`vehicle_controller`, C++)
 
-## Environment (worlds/track.sdf, old outdoor course)
+Converts the bicycle command (`/velocity`, `/steering_angle`) into the wheel commands:
 
-Driving direction is +x. Both tracks start at x = 0 and end at x = 10 m.
+* front wheels: ideal Ackermann about the king-pins;
+* rear wheels: an electronic differential for the two motors.
 
-* Asphalt area (24 x 12 m, speckled texture `worlds/textures/asphalt.png`) around the course,
-  enclosed by low red/white barriers WITH collision, so the car cannot leave it.
-* White start line + START arch at x = 0, chequered finish line + FINISH arch and chequered flags
-  at x = 10 (arch posts sit outside the lanes and have collision).
-* Basketball hoop at each end of the asphalt (pole and base collide), green grass outside, a sky
-  dome, simple spectator stands with pennant flags along both long sides and simple trees. All decoration is built from
-  plain shapes, visual only (no collision), grouped in a few models so it stays light on the CPU.
-* The Gazebo grid is turned off (`<grid>false</grid>` in the world `<scene>`, and the world
-  defines its own `<gui>` block without the Grid plugin).
-* Lanes marked with black electrical tape, 19 mm wide, visual only (real tape is ~0.13 mm thick and
-  does not affect the wheels). Lane width is 40 cm clear between the tape edges.
-* **Task 1:** single straight lane, 40 cm x 10 m, centred on y = 2.0.
-* **Task 2:** straight two-lane road, 2 x 40 cm x 10 m, centre tape on y = 0.
-  Right lane centre y = -0.2095 (start lane), left lane centre y = +0.2095.
-* **Obstacle 1:** cardboard box in the right lane, centred 4 m from the start.
-* **Obstacle 2:** cardboard box in the left lane, centred 8 m from the start.
-  Boxes are 30 cm cubes, 0.5 kg, free to be pushed (assumed size, the brief does not give one).
+If no command arrives for 0.5 s, the car stops and straightens.
 
-The car spawns just behind the start line (front bumper 3 cm before it), centred in the lane.
-Start line (x = 0) to finish line (x = 10) is 10 m; the obstacles are 4 m and 8 m after the start line.
+## Nodes and topics
 
-## Troubleshooting: teleop shows values but the car does not move
+![architecture](docs/architecture.png)
 
-1. Most common cause: a Gazebo from an earlier run is still running in the background
-   (closing the window or Ctrl+C does not always stop `gz sim server`). The robot is then
-   spawned into the old Gazebo and the new one never gets it. The launch file now refuses to
-   start in that case. Close it and launch again:
-   ```bash
-   pkill -f "gz sim"
-   ```
-2. Check the controllers (with the simulation running; needs `ros-jazzy-ros2controlcli`):
-   ```bash
-   ros2 control list_controllers
-   ```
-   `joint_state_broadcaster`, `forward_velocity_controller` and `forward_position_controller`
-   must all be `active`. If the command hangs or the list is empty, Gazebo did not load
-   `gz_ros2_control`: install `ros-jazzy-gz-ros2-control`, close every Gazebo window
-   (`pkill -f "gz sim"`), open a new terminal and launch again.
-3. The launch terminal prints `Receiving commands on /velocity and /steering_angle.` once the
-   teleop is connected, and warns every 5 s if the controllers are not running.
-4. Both terminals must source the same workspace (`source ~/amr_ws/install/setup.bash`) and use
-   the same `ROS_DOMAIN_ID`.
+| Node | Runs on | In | Out |
+|---|---|---|---|
+| `lane_detector` | robot | `/camera/image_raw` | `/lane/measurement`, `/lane/offset`, `/lane/heading`, `/lane/debug_image` |
+| `obstacle_detector` | robot | `/ultrasonic/range` | `/obstacle/detected`, `/obstacle/distance` |
+| `ekf_localization` | robot | `/odom/wheel`, `/imu/data_raw` | `/odom/filtered`, TF `odom → base_link` |
+| `autonomous_driver` | robot | `/odom/filtered`, `/odom/wheel`, `/lane/measurement`, `/obstacle/distance`, `/task/start`, `/task/speeds` | `/velocity`, `/steering_angle`, `/driver/state` |
+| `vehicle_controller` | robot | `/velocity`, `/steering_angle` | wheel and steering commands (ros2_control) |
+| `ultrasonic_sensor` | sim only | `/ultrasonic/scan` (Gazebo) | `/ultrasonic/range` (worst-case HC-SR04 model) |
+| `wheel_encoders` | robot (its odometry part) | `/joint_states` | `/wheel_encoders` (counts), `/odom/wheel` |
+| `task_panel` | sim only | buttons, `/task/request` | `/task/start`, `/task/speeds`, Gazebo `set_pose`, `/gui/track` |
+| `node_monitor` | sim only | `/proc` | `/monitor/image` |
 
-## Sensors, perception and localization (sections 5.2 - 5.4)
+On the real car, `/task/start` comes from a start button, `ultrasonic_sensor` is the HC-SR04
+driver and `wheel_encoders` counts the real encoder ticks.
 
-All start with `vehicle.launch.py`.
+## Parameters
 
-| Part | Simulation | ROS 2 topic |
-|---|---|---|
-| Camera | 640 x 480, 54 x 41 deg FOV, 30 Hz, OV5647 noise + lens distortion; on an arm 1.5 cm ahead of the bumper, lens 18 cm above the ground, tilted 24 deg down (use the same on the real car) | `/camera/image_raw`, `/camera/camera_info` |
-| IMU (MPU6050) | 100 Hz, gyro noise 0.0009 rad/s + bias, accel noise 0.04 m/s^2 + bias | `/imu/data_raw` |
-| Ultrasonic (HC-SR04) | 15 deg cone (9 rays), 0.02 - 4 m, 16 Hz, on the front bumper | `/ultrasonic/scan` -> `/ultrasonic/range` |
-| Wheel encoders | rear wheels, 0.7 mm per count (381 counts/turn) | `/wheel_encoders` |
-| Lane detection (OpenCV) | dark tape mask, inverse perspective, line fit per side | `/lane/offset` [m, + = lane centre left], `/lane/heading` [rad], `/lane/valid`, `/lane/debug_image` |
-| Obstacle detection | ultrasonic, median of 3, confirmed over 3 readings | `/obstacle/detected`, `/obstacle/distance` |
-| Wheel odometry | dead reckoning from the encoder counts | `/odom/wheel` |
-| IMU + odometry fusion | Extended Kalman Filter, state [x, y, yaw, v, w] | `/odom/filtered`, TF `odom -> base_link` |
-| Ground truth (check only) | Gazebo pose | `/ground_truth/odom` |
+**`config/parameters.yaml` is the only file with numbers in it.** The car model, the world, the
+launch file and every node read it, and the code has no default values. After an edit, just
+launch again (`--symlink-install`).
 
-See what the lane detector finds:
+| Section | Examples |
+|---|---|
+| Car | `wheelbase`, `track_width`, `wheel_radius`, masses, `max_steering_angle`, `max_velocity` (3 m/s), `max_wheel_effort` |
+| Sensors | camera pose / FOV / noise / distortion, ultrasonic cone, rate and worst-case dropout and ghost settings, IMU noise and bias, encoder resolution |
+| Lane detection | `lane_*` (down-scale, glare level, score weights, tracking, smoothing) |
+| Driving | `task1_speed`, `task2_speed`, `max_acceleration`, `speed_kp`, `speed_ki`, `heading_time`, `lane_return_distance`, `max_heading_correction_deg`, `pp_lookahead_*`, `steering_delay` |
+| Lane change | `lane_change_shift`, `lane_change_steering_use`, `lane_change_reaction_time`, `lane_change_margin`, `obstacle_size` |
+| World | tape and lane sizes, `obstacle_1_x`, `obstacle_2_x`, `obstacle_yaw_deg`, floor texture, glare, lights, `floor_friction` |
+| View | `camera_chase_back`, `camera_chase_up`, `camera_chase_gain` |
+
+The masses, wheel torque and servo numbers are defaults until the real car is weighed and measured.
+
+## Tools
 
 ```bash
-ros2 run rqt_image_view rqt_image_view /lane/debug_image
+python3 tools/record_ultrasonic.py      # drive at the first box and save the ultrasonic scans
+python3 tools/lane_change_planner.py    # worst-case detection distance -> fastest safe task2_speed
 ```
 
-## Autonomous driving (5.5) and architecture (5.6)
+## Troubleshooting
 
-```bash
-ros2 launch amr_ackermann_sim vehicle.launch.py                      # + "AMR tasks" window
-ros2 launch amr_ackermann_sim vehicle.launch.py autonomous:=false   # drive it yourself (keyboard_teleop)
-```
-
-The "AMR tasks" window (`scripts/task_panel.py`) has a speed slider for each task (starting at
-`task1_speed` / `task2_speed`), **Start Task 1**, **Start Task 2** and **Stop**. Above
-`task2_speed` the window warns that the ultrasonic may see the obstacle too late. Its **Camera: Chase / Free** buttons switch the Gazebo view between a camera
-`camera_chase_back` behind and `camera_chase_up` above the car that turns with it, and the
-normal free camera (Gazebo's CameraTracking plugin, topic `/gui/track`).
-
-**Node load panel** (top centre of the Gazebo window, `scripts/node_monitor.py`): CPU (% of
-one core) and memory of every node, once a second, split into the nodes that will run on the
-robot and the simulation-only ones. Every Python node here gets the 1 kHz simulation clock
-(`/clock`), which costs it ~30 % of a core on its own; the robot has no `/clock`, so the
-"on robot" column leaves that out (measured on the monitor itself, which does nothing else).
-Example: `docs/node_load_example.png`. Start (any time, also after a run): the car brakes, is put back before the start line
-of that task, and the run starts again (no relaunch). Without the window:
-`ros2 topic pub --once /task/request std_msgs/Int32 "{data: 1}"` (0 = stop).
-The car itself only listens to `/task/start` (1, 2, 0 = stop), like a start button on the real car.
-
-`scripts/autonomous_driver.py` (all numbers in config/parameters.yaml):
-* **Lane path**: every camera result becomes a lane line fixed on the floor (odom frame, using the
-  EKF pose at the time the image was taken). A result halfway between two lanes is not used.
-  The car follows that line, so it keeps driving on the EKF when the camera loses the lane
-  (and during lane changes, when the camera is ignored).
-* **Steering in a lane** = **heading hold on the IMU** (EKF yaw): steering for a yaw rate of
-  heading error / `heading_time`. The wanted heading is the lane direction turned by at most
-  `max_heading_correction_deg` to come back to the lane centre over `lane_return_distance`
-  (1 deg per ~2.6 cm off). The camera only moves the lane line slowly, so its frame-to-frame
-  noise never reaches the steering, and a car placed a little off or turned at the start is
-  brought back by itself.
-* **Steering in a lane change** = feed-forward of the S curve's curvature (steered
-  `steering_delay` early for the servo) + **Pure Pursuit** for the remaining error, look-ahead
-  = 0.9 s x speed (0.4..1.2 m).
-* **PI speed** on the encoder speed; acceleration and braking limited to the no-slip value
-  (`max_acceleration`, measured: the most the rear tyres give on the granite).
-* **Lane change** (Task 2): an S whose curvature starts and ends at 0
-  (s = W (t - sin(2 pi t)/(2 pi))), so the steering never jumps and the car leaves it straight
-  in the middle of the next lane. Its length and start distance are computed for the speed
-  driven (`plan_lane_change`). `task2_speed` comes from `tools/lane_change_planner.py`, which
-  replays real ultrasonic scans (`tools/record_ultrasonic.py`) through the worst-case HC-SR04
-  model: at 1.1 m/s the angled box is confirmed by 99 % of runs 1.72 m ahead, and the whole S
-  (1.51 m: no slip on mu 0.6, using at most 75 % of the steering) ends before the box.
-  After the S the car keeps following the lane line of the new lane (camera + EKF).
-* States: WAIT -> FOLLOW -> CHANGE -> FOLLOW ... -> STOP (or LOST if the camera is gone 1.5 m).
-
-Node/topic graph: `docs/architecture.png` (source `docs/architecture.dot`).
-
-## Demo
-
-[▶ Watch the demo video](media/demo.mp4)
+* **The car does not move or the launch refuses to start:** a Gazebo from an earlier run is still
+  running in the background. Close it and launch again:
+  ```bash
+  pkill -f "gz sim"
+  ```
+* **Check the controllers** (with the simulation running):
+  `ros2 control list_controllers`. All three must be `active`. If not, install
+  `ros-jazzy-gz-ros2-control`, run `pkill -f "gz sim"` and launch again.
+* **Changed a Python script?** Run `colcon build --symlink-install` again. The scripts are
+  installed as copies, while the yaml files are linked.
