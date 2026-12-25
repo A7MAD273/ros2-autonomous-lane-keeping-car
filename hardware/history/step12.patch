@@ -1,0 +1,117 @@
+--- a/autonomous_driver.py
++++ b/autonomous_driver.py
+@@ -483,2 +483,3 @@
+         self.brake_time = float(p('obstacle_brake_time'))
++        self.obstacle_brake = float(p('obstacle_braking'))
+         self.doubt_time = float(p('obstacle_doubt_time'))
+@@ -494,2 +495,6 @@
+         self.brake = float(p('max_braking'))
++        self.run_on = float(p('finish_run_on'))
++        self.run_after = self.run_on
++        self.run_room = float(p('finish_room'))
++        self.run_brake = float(p('finish_braking'))
+         def pair(name):
+@@ -581,2 +586,4 @@
+         self.tapes_gone = False     # they have left the picture
++        self.u_stop = None          # after the run-on over the finish: where the rear axle will stand
++        self.passed = 0.0           # [s] since the end of the tapes left the picture
+         self.unseen = 0             # pictures in a row without any tape ...
+@@ -626,2 +633,4 @@
+             self.finish, self.overrun, self.end_window = self.track
++            # a track with a wall behind it (it stops before the end of the tapes): no run-on
++            self.run_on = self.run_after if self.overrun > 0.0 else 0.0
+             self.task = m.data
+@@ -671,2 +680,5 @@
+             return
++        if self.run_on and self.path.theta is not None and (
++                self.path.along(*self.pose[:2]) > self.u_finish - 0.5):
++            return      # only the last pieces of the tapes, or the bare floor behind them
+         self.path.width = m.vector.z
+@@ -790,2 +802,5 @@
+         if self.sure():
++            if (self.car_speed > 1.2 * self.pass_speed
++                    and away > self.late_distance + self.check_time * self.pass_speed):
++                return False        # it still brakes: too fast for the short S
+             return away < self.check_distance + self.check_time * self.car_speed
+@@ -799,3 +814,8 @@
+         return away < self.late_distance + self.check_time * self.doubt_speed and (
+-            len(self.frees) == self.free_frames or self.waited > self.doubt_time)
++            self.looked(self.obstacle_u) or self.waited > self.doubt_time)
++
++    def looked(self, place):
++        """Do the last pictures reach behind this place? Older ones say nothing about it."""
++        return len(self.frees) == self.free_frames and all(
++            self.path.along(*pose) + view > place for pose, _, view in self.frees)
+ 
+@@ -841,3 +861,3 @@
+                 - self.check_time * self.pass_speed - self.brake_time * self.car_speed)
+-        return math.sqrt(self.pass_speed ** 2 + 2.0 * self.brake * max(room, 0.0))
++        return math.sqrt(self.pass_speed ** 2 + 2.0 * self.obstacle_brake * max(room, 0.0))
+ 
+@@ -856,3 +876,3 @@
+         room = place - u - self.sensor_x - self.late_distance - 0.08
+-        if len(self.frees) < self.free_frames:
++        if not self.looked(place):
+             if room < 0.1:
+@@ -863,3 +883,29 @@
+ 
++    def finish_passed(self, u):
++        """Over the finish at full speed: is it time to brake? The car drives on for `finish_run_on`
++        after the end of the tapes has left the picture (the camera cannot see the floor right in
++        front of the car, so the bumper is then `finish_blind_distance` before it), but never
++        further than it can stop in `finish_room`. If the camera did not find the end, the wheels
++        say where it is, and they may be wrong by half a metre."""
++        if self.u_stop is not None:
++            return True
++        gone = self.u_finish + (-self.end_blind if self.finish_seen or self.tapes_gone else 0.5)
++        self.passed = self.passed + 1.0 / self.rate if u > gone else 0.0
++        braking = self.car_speed ** 2 / (2.0 * self.run_brake) + 0.2 * self.car_speed
++        if self.passed >= self.run_on or u + braking > self.u_finish + self.run_room:
++            self.u_stop = u + braking
++        return self.u_stop is not None
++
++    def on_wall(self, distance):
++        """Behind the finish: do not drive into a wall or a person there."""
++        u = self.path.along(*self.pose[:2])
++        braking = self.car_speed ** 2 / (2.0 * self.run_brake) + 0.2 * self.car_speed
++        if u > self.u_finish and distance < braking + 0.5:
++            stop = u + min(braking, max(distance - 0.3, 0.0))
++            self.u_stop = stop if self.u_stop is None else min(self.u_stop, stop)
++
+     def on_obstacle(self, m):
++        if self.run_on and self.state in ('FOLLOW', 'STOP') and self.pose is not None and (
++                math.isfinite(m.data) and self.path.theta is not None):
++            self.on_wall(m.data)
+         if self.task != 2 or self.state != 'FOLLOW' or not math.isfinite(m.data):
+@@ -962,3 +1008,10 @@
+         to_go = self.u_finish + self.overrun - u
+-        if self.state in ('FOLLOW', 'CHANGE') and to_go <= braking:
++        if self.run_on:
++            if u > self.u_finish - 0.5:
++                self.u_last_camera = u          # the tapes end here: no lane is no fault
++            if self.finish_passed(u):
++                to_go = self.u_stop - u
++                if self.state in ('FOLLOW', 'CHANGE'):
++                    self.set_state('STOP')
++        elif self.state in ('FOLLOW', 'CHANGE') and to_go <= braking:
+             self.set_state('STOP')
+@@ -977,3 +1030,4 @@
+             stopping = self.state == 'STOP' and to_go > 0.01
+-            target_speed = (min(target_speed, math.sqrt(2.0 * self.brake * to_go))
++            target_speed = (min(target_speed, math.sqrt(
++                2.0 * (self.run_brake if self.run_on else self.brake) * to_go))
+                             if stopping else 0.0)
+--- a/parameters.yaml
++++ b/parameters.yaml
+@@ -166,2 +166,7 @@
+     camera_lost_distance: 1.5       # drive this far on the EKF alone, then brake to a stop [m]
++    # Real car: over the finish at full speed. It drives on for this long after the end of the tapes
++    # has left the picture, then it brakes. 0 = brake before it, to stand `finish_overrun` past it
++    finish_run_on: 0.0              # [s]
++    finish_room: 3.3                # but it stands at the latest this far past the end of the tapes [m]
++    finish_braking: 2.5             # braking there [m/s^2]
+     # The end of the tapes seen by the camera corrects the distance
+@@ -258,2 +263,3 @@
+     obstacle_pass_speed: 9.0        # it goes round an obstacle at most this fast, and brakes for it ... [m/s]
++    obstacle_braking: 1.8           # it brakes this hard before an obstacle [m/s^2]
+     obstacle_brake_time: 0.2        # ... this much earlier than the brakes alone need [s]

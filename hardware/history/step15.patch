@@ -1,0 +1,153 @@
+diff -ru a/ros2_ws/src/amr_ackermann_hw/amr_ackermann_hw/web_gui.py b/ros2_ws/src/amr_ackermann_hw/amr_ackermann_hw/web_gui.py
+--- a/ros2_ws/src/amr_ackermann_hw/amr_ackermann_hw/web_gui.py	2026-12-23 15:05:32.807301723 +0000
++++ b/ros2_ws/src/amr_ackermann_hw/amr_ackermann_hw/web_gui.py	2026-12-23 15:05:32.817305576 +0000
+@@ -10,6 +10,7 @@
+   GET  /stream/lane         MJPEG of /lane/debug_image (what the lane detector sees)
+   POST /api/task            {"task": 1 | 2 | 0}   -> /task/start  (same as the sim's Start buttons)
+   POST /api/speeds          {"t1": m/s, "t2": m/s} -> /task/speeds
++  POST /api/sure_echo       {"d": m} -> /task/sure_echo
+   POST /api/mode            {"mode": "auto" | "manual" | "test" | "estop"} -> /hw/mode
+   POST /api/manual          {"v": m/s, "steer": rad}               -> /manual/cmd
+   POST /api/test            {"left": duty, "right": duty, "steer": rad} -> /hw/test
+@@ -56,6 +57,7 @@
+     return value
+ 
+ GYRO_WAIT = 'NOT STARTED: leave the car still for 3 s (gyro zero)'
++SURE_ECHO_MIN, SURE_ECHO_MAX = 0.4, 1.3      # [m] ends of the slider
+ 
+ 
+ class Stream:
+@@ -88,6 +90,9 @@
+         self.merge = float(p('env_obstacle_merge'))
+         self.speeds = [float(p('task1_speed')), float(p('task2_speed'))]
+         self.max_velocity = float(p('max_velocity'))
++        # an obstacle must be heard from further away than this [m]. Not stored: after every
++        # start of the car it is the tested value again
++        self.sure_echo_default = self.sure_echo = float(p('obstacle_far_echo'))
+         # name: [length of the tapes, how far past their end to stop, how near to that place an
+         # end seen by the camera is believed]
+         self.tracks = {'college': [float(p('tape_length')), float(p('finish_overrun')),
+@@ -124,6 +129,7 @@
+ 
+         self.pub_start = self.create_publisher(Int32, '/task/start', 10)
+         self.pub_speeds = self.create_publisher(Float64MultiArray, '/task/speeds', 10)
++        self.pub_sure_echo = self.create_publisher(Float64, '/task/sure_echo', 10)
+         self.pub_mode = self.create_publisher(String, '/hw/mode', 10)
+         self.pub_manual = self.create_publisher(Float64MultiArray, '/manual/cmd', 10)
+         self.pub_test = self.create_publisher(Float64MultiArray, '/hw/test', 10)
+@@ -211,6 +217,7 @@
+         """Once a second: a driver that was started again must know the speeds and the track."""
+         self.pub_speeds.publish(Float64MultiArray(data=list(self.speeds)))
+         self.pub_track.publish(Float64MultiArray(data=self.tracks[self.track]))
++        self.pub_sure_echo.publish(Float64(data=self.sure_echo))
+         self.camera_calibrated = read_json(self.camera_file) is not None
+ 
+     def on_lane_valid(self, m):
+@@ -318,6 +325,9 @@
+             self.speeds = [max(0.0, min(self.max_velocity, float(body['t1']))),
+                            max(0.0, min(self.max_velocity, float(body['t2'])))]
+             self.pub_speeds.publish(Float64MultiArray(data=list(self.speeds)))
++        elif path == '/api/sure_echo':
++            self.sure_echo = max(SURE_ECHO_MIN, min(SURE_ECHO_MAX, float(body['d'])))
++            self.pub_sure_echo.publish(Float64(data=self.sure_echo))
+         elif path == '/api/mode':
+             mode = str(body.get('mode'))
+             if mode in ('manual', 'test', 'estop'):
+@@ -375,6 +385,7 @@
+                 'cmd_steer': self.cmd_steer,
+                 'speeds': self.speeds,
+                 'max_velocity': self.max_velocity,
++                'sure_echo': [self.sure_echo, self.sure_echo_default],
+                 'track': self.track,
+                 'tracks': self.tracks,
+                 'learned': dict(self.learned),
+diff -ru a/ros2_ws/src/amr_ackermann_hw/web/index.html b/ros2_ws/src/amr_ackermann_hw/web/index.html
+--- a/ros2_ws/src/amr_ackermann_hw/web/index.html	2026-12-23 15:05:32.807582408 +0000
++++ b/ros2_ws/src/amr_ackermann_hw/web/index.html	2026-12-23 15:05:32.817628418 +0000
+@@ -102,6 +102,8 @@
+       </div>
+       <div class="slider"><label>Task 1 speed</label><input id="t1" type="range" min="0.2" max="2.6" step="0.05"><span id="t1v"></span></div>
+       <div class="slider"><label>Task 2 speed</label><input id="t2" type="range" min="0.2" max="2.6" step="0.05"><span id="t2v"></span></div>
++      <div class="slider"><label>Obstacle sure from</label><input id="se" type="range" min="0.4" max="1.3" step="0.05"><span id="sev"></span></div>
++      <div class="hint" id="se-hint"></div>
+       <div class="row" style="margin-top:8px"><label>Track</label>
+         <button id="tr-home"></button><button id="tr-college"></button>
+       </div>
+@@ -228,6 +230,13 @@
+ }
+ $('t1').oninput = $('t2').oninput = sendSpeeds;
+ 
++let seTouched = 0;
++$('se').oninput = () => {
++  seTouched = Date.now();
++  $('sev').textContent = f($('se').value) + ' m';
++  post('/api/sure_echo', {d: +$('se').value});
++};
++
+ for (const t of ['home', 'college']) $('tr-' + t).onclick = () => post('/api/track', {name: t});
+ $('cam-cal').onclick = () => post('/api/calibrate_camera', {on: true});
+ $('cam-forget').onclick = () => post('/api/calibrate_camera', {on: false});
+@@ -385,6 +394,13 @@
+     $('t1v').textContent = f(s.speeds[0]) + ' m/s'; $('t2v').textContent = f(s.speeds[1]) + ' m/s';
+     $('t1').dataset.init = 1;
+   }
++  if (s.sure_echo && Date.now() - seTouched > 1500) {      // always what the car really uses
++    const [d, normal] = s.sure_echo, changed = Math.abs(d - normal) > 0.001;
++    $('se').value = d; $('sev').textContent = f(d) + ' m';
++    $('sev').style.color = changed ? '#ffb020' : '';
++    $('se-hint').textContent = `Task 2, next start. Normal: ${f(normal)} m`
++      + (changed ? ' (CHANGED, set it back for college)' : '');
++  }
+   for (const [t, name] of [['home', 'Home'], ['college', 'College']]) {
+     const [length, past] = (s.tracks || {})[t] || [null, null];
+     $('tr-' + t).textContent = `${name} ${f(length, 1)} m`;
+diff -ru a/ros2_ws/src/amr_ackermann_sim/scripts/autonomous_driver.py b/ros2_ws/src/amr_ackermann_sim/scripts/autonomous_driver.py
+--- a/ros2_ws/src/amr_ackermann_sim/scripts/autonomous_driver.py	2026-12-23 15:05:32.812817260 +0000
++++ b/ros2_ws/src/amr_ackermann_sim/scripts/autonomous_driver.py	2026-12-23 15:05:32.823729191 +0000
+@@ -481,6 +481,7 @@
+         self.doubt_speed = float(p('obstacle_doubt_speed'))
+         self.echo_range = float(p('obstacle_driver_range'))
+         self.far_echo = float(p('obstacle_far_echo'))
++        self.sure_echo = self.chosen_echo = self.far_echo   # ... the web GUI can change this one
+         self.echo_time = float(p('obstacle_echo_time'))
+         self.brake_time = float(p('obstacle_brake_time'))
+         self.obstacle_brake = float(p('obstacle_braking'))
+@@ -552,6 +553,7 @@
+         self.create_subscription(Int32, '/task/start', self.on_start, 10)
+         self.create_subscription(Float64MultiArray, '/task/speeds', self.on_speeds, 10)
+         self.create_subscription(Float64MultiArray, '/task/track', self.on_track, 10)
++        self.create_subscription(Float64, '/task/sure_echo', self.on_sure_echo, 10)
+         self.create_timer(1.0 / self.rate, self.control)
+         self.get_logger().info(
+             f'Autonomous driver ready: Task 1 {self.task_speed[1]:.2f} m/s, Task 2 '
+@@ -633,11 +635,21 @@
+         if len(m.data) == 3:
+             self.track = float(m.data[0]) + self.start_gap, float(m.data[1]), float(m.data[2])
+ 
++    def on_sure_echo(self, m):
++        """Chosen in the web GUI: an obstacle must have been heard from further away than this [m]
++        to be sure (used at the next start)."""
++        if math.isfinite(m.data) and m.data > 0.0:
++            self.chosen_echo = m.data
++
+     def on_start(self, m):
+         """Start button: 1 or 2 starts that task from where the car is, 0 stops."""
+         if m.data in (1, 2):
+             self.new_run()
+             self.finish, self.overrun, self.end_window = self.track
++            self.sure_echo = self.chosen_echo
++            if self.sure_echo != self.far_echo:
++                self.get_logger().info(f'An obstacle is sure when heard from beyond '
++                                       f'{self.sure_echo:.2f} m (normal: {self.far_echo:.2f} m)')
+             # a track with a wall behind it (it stops before the end of the tapes): no run-on
+             self.run_on = self.run_after if self.overrun > 0.0 else 0.0
+             self.task = m.data
+@@ -834,7 +846,7 @@
+         if place is not None and 0.25 <= place - self.obstacle_u < 0.7:
+             self.obstacle_u = place     # the echo was a joint in the floor in front of it
+         if (place is not None and abs(place - self.obstacle_u) < 0.25
+-                or sum(away > self.far_echo and abs(at - self.obstacle_u) < 0.15
++                or sum(away > self.sure_echo and abs(at - self.obstacle_u) < 0.15
+                        for at, away in self.echoes) >= 2 and self.steady()):
+             self.hidden = True
+         return self.hidden

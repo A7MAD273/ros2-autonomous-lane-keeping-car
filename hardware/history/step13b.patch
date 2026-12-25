@@ -1,0 +1,124 @@
+--- a/autonomous_driver.py
++++ b/autonomous_driver.py
+@@ -432,2 +432,4 @@
+         self.change_controller = str(p('lane_change_controller'))   # heading or pure_pursuit
++        self.change_extra = float(p('lane_change_extra'))
++        self.change_lead = bool(p('lane_change_lead'))
+         self.return_distance = float(p('lane_return_distance'))
+@@ -488,2 +490,3 @@
+         self.check_time = float(p('obstacle_check_time'))
++        self.behind_count = int(p('obstacle_behind_count'))
+         self.end_zone = float(p('obstacle_end_zone')) if self.camera_check else 0.0
+@@ -588,2 +591,3 @@
+         self.passed = 0.0           # [s] since the end of the tapes left the picture
++        self.walls = deque(maxlen=20)   # places behind the finish where something was heard
+         self.unseen = 0             # pictures in a row without any tape ...
+@@ -615,2 +619,3 @@
+         self.waited = 0.0
++        self.nothing = []           # places where nothing stands: more was heard behind them
+ 
+@@ -899,7 +904,15 @@
+     def on_wall(self, distance):
+-        """Behind the finish: do not drive into a wall or a person there."""
++        """Behind the finish: do not drive into a wall or a person there. Heard from far away and
++        always at the same place, it is surely there (joints in the floor are only heard from
++        near): then it already counts before the finish."""
+         u = self.path.along(*self.pose[:2])
++        place = u + distance        # the rear axle is here when the bumper touches it
++        if place < self.u_finish + 0.1 or u < self.u_finish - 2.0:
++            return
++        if distance > self.far_echo:
++            self.walls.append(place)
+         braking = self.car_speed ** 2 / (2.0 * self.run_brake) + 0.2 * self.car_speed
+-        if u > self.u_finish and distance < braking + 0.5:
+-            stop = u + min(braking, max(distance - 0.3, 0.0))
++        if (u > self.u_finish and distance < braking + 0.5
++                or sum(abs(place - at) < 0.2 for at in self.walls) >= 3):
++            stop = u + max(distance - 0.3, 0.0)
+             self.u_stop = stop if self.u_stop is None else min(self.u_stop, stop)
+@@ -927,2 +940,4 @@
+         self.echoes.append((u_obs, m.data))
++        if self.heard_through(u_obs):
++            return
+         if m.data > self.echo_range:
+@@ -934,2 +949,21 @@
+ 
++    def heard_through(self, place):
++        """An obstacle fills the lane: the ultrasonic hears nothing behind it. So something that is
++        only heard from near is a joint in the floor or the like, if echoes from further on came
++        within the last metre before it, or come after it."""
++        if self.behind_count <= 0:
++            return False
++        near = place if self.obstacle_u is None else min(place, self.obstacle_u)
++        sensor = self.path.along(*self.pose[:2]) + self.sensor_x
++        if not self.hidden and near - sensor < self.far_echo and sum(
++                at > near + 0.35 and at - away > sensor - 1.0
++                for at, away in self.echoes) >= self.behind_count:
++            if not any(abs(near - at) < 0.2 for at in self.nothing):
++                self.get_logger().info(f'Echo at {near - sensor:.2f} m is no obstacle: more is '
++                                       'heard behind it')
++                self.nothing.append(near)
++            if self.obstacle_u is not None and self.obstacle_u < near + 0.2:
++                self.obstacle_u = None
++        return any(abs(place - at) < 0.2 for at in self.nothing)
++
+     # ------------------------------------------------------------------ control loop
+@@ -980,4 +1014,5 @@
+                 self.changes += 1
+-                self.change = LaneChange(u, length, shift_now,
+-                                         self.lane * self.path.width)
++                # a little past the new lane's centre: more room beside the obstacle
++                self.change = LaneChange(u, length, shift_now, self.lane * self.path.width
++                                         + (2 * self.lane - 1) * self.change_extra)
+                 self.passed_u = self.obstacle_u + self.obstacle_size
+@@ -1030,5 +1065,10 @@
+             stopping = self.state == 'STOP' and to_go > 0.01
+-            target_speed = (min(target_speed, math.sqrt(
+-                2.0 * (self.run_brake if self.run_on else self.brake) * to_go))
+-                            if stopping else 0.0)
++            if not stopping:
++                target_speed = 0.0
++            elif self.run_on:           # the car follows the speed 0.2 s late: at once a bit slower
++                late = 0.2 * self.run_brake
++                target_speed = min(target_speed, math.sqrt(
++                    2.0 * self.run_brake * to_go + late ** 2) - late)
++            else:
++                target_speed = min(target_speed, math.sqrt(2.0 * self.brake * to_go))
+             if self.stands():
+@@ -1128,3 +1168,6 @@
+                              - self.heading_lead * self.turn_to_come())
+-        v = max(abs(self.speed_meas), min(self.min_speed_steer, max(self.speed, 0.3)))
++        # `heading_min_speed` is for the start, where the car speeds up while the wheels still
++        # turn. In the S the speed is steady, and with a wrong one the S would come too early
++        v = max(abs(self.speed_meas), 0.3 if self.change is not None else
++                min(self.min_speed_steer, max(self.speed, 0.3)))
+         # the steering acts `steering_delay` later: feed forward the curvature there
+@@ -1150,2 +1193,11 @@
+         ld = min(self.pp_max, max(self.pp_min, self.pp_gain * abs(self.speed_meas)))
++        ahead = abs(self.speed_meas) * self.steering_delay
++        if self.change_lead:
++            # a command sent now acts `steering_delay` later: steer for where the car will be and
++            # point then. Without that the S swings: it turns too far, and the end is crooked
++            turn = self.turn_to_come()
++            x += ahead * math.cos(yaw + 0.5 * turn)
++            y += ahead * math.sin(yaw + 0.5 * turn)
++            yaw += turn
++            u, ahead = self.path.along(x, y), 0.0
+         s, slope, _ = self.target(u)
+@@ -1154,3 +1206,3 @@
+         # where the car will be then
+-        _, _, curvature_ff = self.target(u + abs(self.speed_meas) * self.steering_delay)
++        _, _, curvature_ff = self.target(u + ahead)
+         heading = self.path.theta + math.atan(slope)      # direction of the curve there
+--- a/parameters.yaml
++++ b/parameters.yaml
+@@ -133,2 +133,5 @@
+     pp_lookahead_max: 1.2           # [m]
++    lane_change_extra: 0.0          # the S ends this far past the centre of the new lane [m]
++    lane_change_lead: false         # pure_pursuit steers for where the car will be when the steering
++                                    # acts (real car, slow steering: hardware.yaml)
+     lane_change_controller: pure_pursuit # how the S is followed: heading (heading hold + curvature
+@@ -266,2 +269,3 @@
+     obstacle_late_distance: 0.30    # then it goes round it from here: this + time * speed [m]
++    obstacle_behind_count: 0        # so many echoes from behind a doubtful one: nothing stands there (0 = off)
+     obstacle_end_zone: 0.5          # with the camera check: echoes this near to the end of the tapes are

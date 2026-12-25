@@ -1,0 +1,57 @@
+--- a/autonomous_driver.py
++++ b/autonomous_driver.py
+@@ -491,2 +491,3 @@
+         self.behind_count = int(p('obstacle_behind_count'))
++        self.steady_hits = int(p('obstacle_steady_hits'))
+         self.end_zone = float(p('obstacle_end_zone')) if self.camera_check else 0.0
+@@ -620,2 +621,3 @@
+         self.nothing = []           # places where nothing stands: more was heard behind them
++        self.recent = deque(maxlen=8)       # places of the last echoes, None = nothing heard
+ 
+@@ -835,3 +837,3 @@
+                 or sum(away > self.far_echo and abs(at - self.obstacle_u) < 0.15
+-                       for at, away in self.echoes) >= 2):
++                       for at, away in self.echoes) >= 2 and self.steady()):
+             self.hidden = True
+@@ -839,2 +841,8 @@
+ 
++    def steady(self):
++        """An obstacle in the lane gives an echo nearly every time. Something at its side or a joint
++        in the floor is heard for a moment, is gone, and comes back."""
++        return sum(at is not None and abs(at - self.obstacle_u) < 0.2
++                   for at in self.recent) >= self.steady_hits
++
+     def tapes_vanish(self):
+@@ -923,6 +931,7 @@
+             self.on_wall(m.data)
+-        if self.task != 2 or self.state != 'FOLLOW' or not math.isfinite(m.data):
++        if self.task != 2 or self.state != 'FOLLOW' or self.turning_in:
++            return          # turning in: not pointing along the lane yet, who knows which lane this is
++        if not math.isfinite(m.data):
++            self.recent.append(None)
+             return
+-        if self.turning_in:
+-            return          # not pointing along the lane yet: who knows in which lane this is
+         if self.camera_check and self.changes >= self.task2_obstacles:
+@@ -940,2 +949,3 @@
+         self.echoes.append((u_obs, m.data))
++        self.recent.append(u_obs)
+         if self.heard_through(u_obs):
+--- a/hardware.yaml
++++ b/hardware.yaml
+@@ -49,2 +49,9 @@
+     obstacle_free_frames: 2
++    # The steering has free play. The offset it learned followed every swing of the car and
++    # kept the swing going (4 cm to each side, 1.5 s, logs of 23 Dec): learn it slowly
++    steering_offset_drift_deg: 0.2  # [deg per s]
++    steering_play_doubt: 0.0
++    steering_lags: [0.03, 0.05, 0.08, 0.12]     # [s] measured in the lane changes of 23 Dec: lag 0.04,
++    steering_plays_deg: [0.0, 1.5, 3.0, 4.5]    # [deg] and play about 4
++    obstacle_steady_hits: 5         # of the last 8 readings
+     obstacle_behind_count: 2        # two echoes from behind it: no obstacle
+--- a/parameters.yaml
++++ b/parameters.yaml
+@@ -270,2 +270,3 @@
+     obstacle_behind_count: 0        # so many echoes from behind a doubtful one: nothing stands there (0 = off)
++    obstacle_steady_hits: 0         # it is sure only if so many of the last 8 readings hit its place
+     obstacle_end_zone: 0.5          # with the camera check: echoes this near to the end of the tapes are

@@ -1,0 +1,15 @@
+enc_sign_left: -1
+enc_sign_right: 1
+encoder_resolution: 0.000435
+imu_forward_axis: +x
+imu_left_axis: +y
+motor_sign_left: 1
+motor_sign_right: -1
+servo_center_us: 1475.0
+servo_max_us: 1887.0
+servo_min_us: 1000.0
+servo_us_per_rad: 1271.9663051904276
+wheel_kff: 0.5
+wheel_ki: 3.0
+wheel_kp: 0.35
+wheel_max_duty: 0.95

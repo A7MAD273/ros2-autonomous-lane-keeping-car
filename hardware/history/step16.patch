@@ -1,0 +1,330 @@
+diff -ru -x __pycache__ s15/src/amr_ackermann_hw/amr_ackermann_hw/web_gui.py s17/src/amr_ackermann_hw/amr_ackermann_hw/web_gui.py
+--- s15/src/amr_ackermann_hw/amr_ackermann_hw/web_gui.py	2026-12-23 15:05:32.795667070 +0000
++++ s17/src/amr_ackermann_hw/amr_ackermann_hw/web_gui.py	2026-12-24 00:10:48.952471806 +0000
+@@ -11,11 +11,13 @@
+   POST /api/task            {"task": 1 | 2 | 0}   -> /task/start  (same as the sim's Start buttons)
+   POST /api/speeds          {"t1": m/s, "t2": m/s} -> /task/speeds
+   POST /api/sure_echo       {"d": m} -> /task/sure_echo
++  POST /api/echo_first      {"on": true/false} -> /task/echo_first
+   POST /api/mode            {"mode": "auto" | "manual" | "test" | "estop"} -> /hw/mode
+   POST /api/manual          {"v": m/s, "steer": rad}               -> /manual/cmd
+   POST /api/test            {"left": duty, "right": duty, "steer": rad} -> /hw/test
+   POST /api/config          {name: value, ..., "save": true}        -> /hw/config_update
+   POST /api/log             {"on": true | false}  CSV log of the run in ~/amr_logs
++  POST /api/shutdown        {"confirm": "shutdown"}  shuts the Raspberry Pi down (not in a run)
+   GET  /api/logs, /logs/<file>   list / download the CSV logs
+ 
+ It is a ROS 2 node like the others: it only publishes and subscribes topics. The image
+@@ -26,6 +28,7 @@
+ import json
+ import math
+ import os
++import subprocess
+ import threading
+ import time
+ from collections import deque
+@@ -57,7 +60,7 @@
+     return value
+ 
+ GYRO_WAIT = 'NOT STARTED: leave the car still for 3 s (gyro zero)'
+-SURE_ECHO_MIN, SURE_ECHO_MAX = 0.4, 1.3      # [m] ends of the slider
++SURE_ECHO_MIN, SURE_ECHO_MAX = 0.2, 1.3      # [m] ends of the slider
+ 
+ 
+ class Stream:
+@@ -93,6 +96,8 @@
+         # an obstacle must be heard from further away than this [m]. Not stored: after every
+         # start of the car it is the tested value again
+         self.sure_echo_default = self.sure_echo = float(p('obstacle_far_echo'))
++        # obstacle priority: False = ultrasonic AND camera, True = ultrasonic. Not stored either
++        self.echo_first = False
+         # name: [length of the tapes, how far past their end to stop, how near to that place an
+         # end seen by the camera is believed]
+         self.tracks = {'college': [float(p('tape_length')), float(p('finish_overrun')),
+@@ -130,6 +135,7 @@
+         self.pub_start = self.create_publisher(Int32, '/task/start', 10)
+         self.pub_speeds = self.create_publisher(Float64MultiArray, '/task/speeds', 10)
+         self.pub_sure_echo = self.create_publisher(Float64, '/task/sure_echo', 10)
++        self.pub_echo_first = self.create_publisher(Bool, '/task/echo_first', 10)
+         self.pub_mode = self.create_publisher(String, '/hw/mode', 10)
+         self.pub_manual = self.create_publisher(Float64MultiArray, '/manual/cmd', 10)
+         self.pub_test = self.create_publisher(Float64MultiArray, '/hw/test', 10)
+@@ -218,6 +224,7 @@
+         self.pub_speeds.publish(Float64MultiArray(data=list(self.speeds)))
+         self.pub_track.publish(Float64MultiArray(data=self.tracks[self.track]))
+         self.pub_sure_echo.publish(Float64(data=self.sure_echo))
++        self.pub_echo_first.publish(Bool(data=self.echo_first))
+         self.camera_calibrated = read_json(self.camera_file) is not None
+ 
+     def on_lane_valid(self, m):
+@@ -328,6 +335,9 @@
+         elif path == '/api/sure_echo':
+             self.sure_echo = max(SURE_ECHO_MIN, min(SURE_ECHO_MAX, float(body['d'])))
+             self.pub_sure_echo.publish(Float64(data=self.sure_echo))
++        elif path == '/api/echo_first':
++            self.echo_first = body['on'] is True
++            self.pub_echo_first.publish(Bool(data=self.echo_first))
+         elif path == '/api/mode':
+             mode = str(body.get('mode'))
+             if mode in ('manual', 'test', 'estop'):
+@@ -362,6 +372,24 @@
+             self.pub_calibrate.publish(Bool(data=bool(body.get('on'))))
+         elif path == '/api/log':
+             self.set_logging(bool(body.get('on')))
++        elif path == '/api/shutdown':
++            if body.get('confirm') != 'shutdown':
++                raise ValueError('not confirmed')
++            if (self.driver_state.split()[:1] not in ([], ['no'], ['IDLE'], ['DONE'], ['NOT'])
++                    or abs(self.hw.get('v', 0.0)) > 0.02):
++                raise ValueError('the car is driving: stop it first')
++            off = ['systemctl', 'poweroff']
++            if subprocess.run(['sudo', '-n', '-l', *off], stdout=subprocess.DEVNULL,
++                              stderr=subprocess.DEVNULL).returncode != 0:
++                raise ValueError('no permission to shut down')
++            self.pub_start.publish(Int32(data=0))
++            self.pub_mode.publish(String(data='estop'))
++            self.set_logging(False)
++            self.get_logger().warn('Shutdown button: the Raspberry Pi shuts down')
++            os.sync()
++            # a moment later, so that the page still gets its answer
++            threading.Timer(1.0, subprocess.Popen, [['sudo', '-n', *off]],
++                            {'start_new_session': True}).start()
+         else:
+             return False
+         return True
+@@ -386,6 +414,7 @@
+                 'speeds': self.speeds,
+                 'max_velocity': self.max_velocity,
+                 'sure_echo': [self.sure_echo, self.sure_echo_default],
++                'echo_first': self.echo_first,
+                 'track': self.track,
+                 'tracks': self.tracks,
+                 'learned': dict(self.learned),
+diff -ru -x __pycache__ s15/src/amr_ackermann_hw/web/index.html s17/src/amr_ackermann_hw/web/index.html
+--- s15/src/amr_ackermann_hw/web/index.html	2026-12-23 15:05:32.795894750 +0000
++++ s17/src/amr_ackermann_hw/web/index.html	2026-12-24 00:10:48.953298865 +0000
+@@ -102,8 +102,12 @@
+       </div>
+       <div class="slider"><label>Task 1 speed</label><input id="t1" type="range" min="0.2" max="2.6" step="0.05"><span id="t1v"></span></div>
+       <div class="slider"><label>Task 2 speed</label><input id="t2" type="range" min="0.2" max="2.6" step="0.05"><span id="t2v"></span></div>
+-      <div class="slider"><label>Obstacle sure from</label><input id="se" type="range" min="0.4" max="1.3" step="0.05"><span id="sev"></span></div>
++      <div class="slider"><label>Obstacle sure from</label><input id="se" type="range" min="0.2" max="1.3" step="0.05"><span id="sev"></span></div>
+       <div class="hint" id="se-hint"></div>
++      <div class="row" style="margin-top:8px"><label>Obstacle priority</label>
++        <button id="ef">BOTH: Ultrasonic AND Camera</button>
++      </div>
++      <div class="hint" id="ef-hint"></div>
+       <div class="row" style="margin-top:8px"><label>Track</label>
+         <button id="tr-home"></button><button id="tr-college"></button>
+       </div>
+@@ -192,6 +196,19 @@
+       <h2 style="margin-top:10px">ESP32 messages</h2>
+       <div id="esplog" class="hint" style="font-family:monospace"></div>
+     </div>
++
++    <div class="card">
++      <h2>Raspberry Pi</h2>
++      <div class="row"><button id="pi-off">Shut down</button></div>
++      <div id="off-box" hidden style="margin-top:8px">
++        <div>Are you sure you want to shut down? Type: <b>shutdown</b></div>
++        <div class="row" style="margin-top:6px">
++          <input id="off-text" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" style="font-size:16px; width:140px">
++          <button id="off-ok" disabled>OK</button><button id="off-cancel">Cancel</button>
++        </div>
++      </div>
++      <div class="hint" id="off-hint">Before you take the power away. Not possible during a run.</div>
++    </div>
+   </div>
+ </main>
+ 
+@@ -237,6 +254,9 @@
+   post('/api/sure_echo', {d: +$('se').value});
+ };
+ 
++let echoFirst = false;
++$('ef').onclick = () => post('/api/echo_first', {on: !echoFirst});
++
+ for (const t of ['home', 'college']) $('tr-' + t).onclick = () => post('/api/track', {name: t});
+ $('cam-cal').onclick = () => post('/api/calibrate_camera', {on: true});
+ $('cam-forget').onclick = () => post('/api/calibrate_camera', {on: false});
+@@ -280,6 +300,37 @@
+   post('/api/manual', {v: y * $('mmax').value, steer: -x * maxCenter});
+ }, 50);
+ 
++// ---------------- shut down the Raspberry Pi ----------------
++// (letters typed in a text field do not drive the car: see keydown above)
++const offTyped = () => $('off-text').value.replace(/\s/g, '').toLowerCase() === 'shutdown';
++function offBox(open) {
++  $('off-box').hidden = !open;
++  $('off-text').value = '';
++  $('off-ok').disabled = true;
++  if (open) { keys = {}; $('off-text').focus(); }
++}
++$('pi-off').onclick = () => offBox(true);
++$('off-cancel').onclick = () => offBox(false);
++$('off-text').oninput = () => { $('off-ok').disabled = !offTyped(); };
++$('off-text').onkeydown = (e) => {
++  if (e.key === 'Enter') $('off-ok').click();
++  if (e.key === 'Escape') offBox(false);
++};
++$('off-ok').onclick = async () => {
++  if (!offTyped()) return;
++  offBox(false);
++  $('pi-off').disabled = true;
++  const r = await post('/api/shutdown', {confirm: 'shutdown'});
++  if (r && r.ok) {
++    setManual(false);
++    $('off-hint').textContent = 'Shutting down: wait 30 s until the green light stops, then cut the power.';
++  } else {
++    const why = r ? (await r.json().catch(() => ({}))).error : 'no connection';
++    $('off-hint').textContent = 'NOT shut down: ' + (why || 'error');
++    $('pi-off').disabled = false;
++  }
++};
++
+ // ---------------- calibration ----------------
+ let testing = false, testSteer = 0, holding = false;
+ function testMode(on) {
+@@ -401,6 +452,13 @@
+     $('se-hint').textContent = `Task 2, next start. Normal: ${f(normal)} m`
+       + (changed ? ' (CHANGED, set it back for college)' : '');
+   }
++  echoFirst = !!s.echo_first;
++  $('ef').textContent = echoFirst ? 'ULTRASONIC first' : 'BOTH: Ultrasonic AND Camera';
++  $('ef').style.color = echoFirst ? '#ffb020' : '';
++  $('ef').style.borderColor = echoFirst ? '#ffb020' : '';
++  $('ef-hint').textContent = echoFirst
++    ? 'Task 2, next start. An obstacle heard from beyond the "Obstacle sure from" distance: the camera cannot say no. Low = floor joints may count too'
++    : 'Task 2, next start. Normal: the camera can say no (both tapes go on behind it)';
+   for (const [t, name] of [['home', 'Home'], ['college', 'College']]) {
+     const [length, past] = (s.tracks || {})[t] || [null, null];
+     $('tr-' + t).textContent = `${name} ${f(length, 1)} m`;
+diff -ru -x __pycache__ s15/src/amr_ackermann_sim/scripts/autonomous_driver.py s17/src/amr_ackermann_sim/scripts/autonomous_driver.py
+--- s15/src/amr_ackermann_sim/scripts/autonomous_driver.py	2026-12-23 15:05:32.794924975 +0000
++++ s17/src/amr_ackermann_sim/scripts/autonomous_driver.py	2026-12-23 23:50:54.932712092 +0000
+@@ -482,6 +482,7 @@
+         self.echo_range = float(p('obstacle_driver_range'))
+         self.far_echo = float(p('obstacle_far_echo'))
+         self.sure_echo = self.chosen_echo = self.far_echo   # ... the web GUI can change this one
++        self.echo_first = self.chosen_first = False     # priority, chosen in the web GUI
+         self.echo_time = float(p('obstacle_echo_time'))
+         self.brake_time = float(p('obstacle_brake_time'))
+         self.obstacle_brake = float(p('obstacle_braking'))
+@@ -554,6 +555,7 @@
+         self.create_subscription(Float64MultiArray, '/task/speeds', self.on_speeds, 10)
+         self.create_subscription(Float64MultiArray, '/task/track', self.on_track, 10)
+         self.create_subscription(Float64, '/task/sure_echo', self.on_sure_echo, 10)
++        self.create_subscription(Bool, '/task/echo_first', self.on_echo_first, 10)
+         self.create_timer(1.0 / self.rate, self.control)
+         self.get_logger().info(
+             f'Autonomous driver ready: Task 1 {self.task_speed[1]:.2f} m/s, Task 2 '
+@@ -622,6 +624,10 @@
+         self.waited = 0.0
+         self.nothing = []           # places where nothing stands: more was heard behind them
+         self.recent = deque(maxlen=8)       # places of the last echoes, None = nothing heard
++        # only for the priority of the ultrasonic: as in echoes and recent, but with those the
++        # camera said no to
++        self.all_echoes = deque(maxlen=100)
++        self.all_recent = deque(maxlen=16)
+ 
+     # ------------------------------------------------------------------ inputs
+     def on_speeds(self, m):
+@@ -641,6 +647,11 @@
+         if math.isfinite(m.data) and m.data > 0.0:
+             self.chosen_echo = m.data
+ 
++    def on_echo_first(self, m):
++        """Priority chosen in the web GUI (used at the next start). False: ultrasonic AND camera,
++        what the camera sees to be free is no obstacle. True: the ultrasonic, when it is sure."""
++        self.chosen_first = m.data
++
+     def on_start(self, m):
+         """Start button: 1 or 2 starts that task from where the car is, 0 stops."""
+         if m.data in (1, 2):
+@@ -650,6 +661,10 @@
+             if self.sure_echo != self.far_echo:
+                 self.get_logger().info(f'An obstacle is sure when heard from beyond '
+                                        f'{self.sure_echo:.2f} m (normal: {self.far_echo:.2f} m)')
++            self.echo_first = self.chosen_first
++            if self.echo_first:
++                self.get_logger().info('Priority: ultrasonic. When it is sure, the camera cannot '
++                                       'say no')
+             # a track with a wall behind it (it stops before the end of the tapes): no run-on
+             self.run_on = self.run_after if self.overrun > 0.0 else 0.0
+             self.task = m.data
+@@ -812,7 +827,7 @@
+         if self.obstacle_u is None or not self.camera_check:
+             return self.obstacle_u is not None
+         away = self.obstacle_u - u - self.sensor_x
+-        if self.obstacle_u < self.free_to():
++        if self.obstacle_u < self.free_to() and not self.insists(self.obstacle_u):
+             self.get_logger().info(
+                 f'Echo at {away:.2f} m is no obstacle: the camera '
+                 'sees both tapes go on behind it')
+@@ -822,7 +837,10 @@
+             if (self.car_speed > 1.2 * self.pass_speed
+                     and away > self.late_distance + self.check_time * self.pass_speed):
+                 return False        # it still brakes: too fast for the short S
+-            return away < self.check_distance + self.check_time * self.car_speed
++            # against the camera only a little later: the sound cone is narrower there, and things
++            # beside the lane are out of it again
++            later = 0.15 if self.obstacle_u < self.free_to() else 0.0
++            return away < self.check_distance + self.check_time * self.car_speed - later
+         self.heard += 1.0 / self.rate
+         if self.heard > self.echo_time:
+             self.get_logger().info(f'Echo at {away:.2f} m is gone: no obstacle')
+@@ -842,6 +860,9 @@
+         """Is it an obstacle for sure? Then it was heard at the same place from far away already
+         (a joint in the floor is only heard from near: the edge of the sound cone reaches the
+         floor 0.5 m ahead and soon gets too weak), or the camera sees that something stands there."""
++        if self.insists(self.obstacle_u):
++            self.hidden = True
++            return True
+         place = self.tapes_vanish()
+         if place is not None and 0.25 <= place - self.obstacle_u < 0.7:
+             self.obstacle_u = place     # the echo was a joint in the floor in front of it
+@@ -857,6 +878,23 @@
+         return sum(at is not None and abs(at - self.obstacle_u) < 0.2
+                    for at in self.recent) >= self.steady_hits
+ 
++    def insists(self, place):
++        """Priority of the ultrasonic: is it so sure of an obstacle here that the camera cannot say
++        no? A narrow one hides no tape. The same rule as in sure(): heard from far away already,
++        and nearly every time. (A joint in the floor in front of it, which is only heard from
++        near, says nothing about it.) `sure_echo` of the web GUI counts here too (Omar, 24 Dec):
++        the lower it is, the sooner a joint in the floor is taken for an obstacle."""
++        if not self.echo_first:
++            return False
++        far = [at for at, away in self.all_echoes
++               if away > self.sure_echo]
++        if sum(abs(at - place) < 0.15 for at in far) < 2:
++            return False
++        last = [at for at in self.all_recent
++                if at is None or at > place - 0.2 or any(abs(at - a) < 0.15 for a in far)][-8:]
++        hits = [at is not None and abs(at - place) < 0.2 for at in last]
++        return sum(hits) >= max(self.steady_hits, 1) and sum(hits[-4:]) >= 3
++
+     def tapes_vanish(self):
+         """Behind an obstacle both tapes vanish, at a place that stays where it is while the car
+         drives on: that place, or None. (Where the tapes only get too faint to be seen, the place
+@@ -945,6 +983,7 @@
+             return          # turning in: not pointing along the lane yet, who knows which lane this is
+         if not math.isfinite(m.data):
+             self.recent.append(None)
++            self.all_recent.append(None)
+             return
+         if self.camera_check and self.changes >= self.task2_obstacles:
+             return          # both are passed, there is nothing left to go round
+@@ -956,7 +995,11 @@
+                             # the sensor can still see its corner, do not take it for a new one
+         if u_obs > self.u_finish - self.end_zone:
+             return          # behind the end of the tapes: a wall or a person, not in the way
+-        if self.obstacle_u is None and u_obs < self.free_to():
++        self.all_echoes.append((u_obs, m.data))
++        self.all_recent.append(u_obs)
++        if self.echo_first and u_obs < self.free_to() and not self.insists(u_obs):
++            return          # ... and the ultrasonic is not sure
++        if self.obstacle_u is None and u_obs < self.free_to() and not self.insists(u_obs):
+             return          # the camera sees that nothing stands there
+         self.echoes.append((u_obs, m.data))
+         self.recent.append(u_obs)

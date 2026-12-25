@@ -1,0 +1,119 @@
+# =====================================================================================
+#  Real car settings. Loaded AFTER amr_ackermann_sim/config/parameters.yaml, so:
+#    * every number of the car that is the same as in the simulation stays in the sim file
+#      (one source of truth: wheelbase, track, camera height and tilt, lane detector, EKF,
+#      driver gains, lane change ...)
+#    * this file only (a) replaces the few sim numbers that differ on the real car and
+#      (b) adds the hardware settings (ESP32 link, motors, servo, IMU mounting).
+#  The calibration page of the web GUI changes the hardware settings live and saves them
+#  to ~/.amr/calibration.yaml, which is loaded last (it wins over this file).
+#  SI units (m, s, rad) unless the name says otherwise.
+# =====================================================================================
+/**:
+  ros__parameters:
+    use_sim_time: false
+
+    # ---------------- Real-car values that replace simulation values ----------------
+    # For driver version v4g (2026-12-22). The car finds steering zero, play, servo lag and
+    # camera angles by itself, so the old bias / trim / prediction settings are gone.
+    encoder_resolution: 0.000435    # [m per count] measured 2026-12-21 (2300 counts per metre)
+    encoder_speed_window: 6         # samples (10 ms each) used for the speed on the Pi
+    # 250 rpm x 2.5 x 0.267 m = 2.78 m/s with no load; keep a little in hand for the PI.
+    max_velocity: 2.4               # [m/s]
+    # First tries slow (Omar 2026-12-22: tune at 0.3 first). Also the defaults of the GUI.
+    task1_speed: 0.3                # [m/s]
+    task2_speed: 0.3                # [m/s]
+    task2_final_speed: 0.5          # [m/s]
+    max_acceleration: 3.0           # [m/s^2] (sim 2.0) from standing the command is 0.3 m/s at once
+    # From a steering command to the car turning: 0.16 s dead time + ~0.10 s lag (measured)
+    steering_other_delay: 0.15      # [s]     (sim 0.05)
+    heading_lead: 1.0               #         (sim 0) steer for the heading after that delay
+    heading_lead_model: true        #         ... worked out with the steering model
+    heading_time: 0.18              # [s]     (sim 0.3)
+    heading_min_speed: 1.2          # [m/s]   steer at the start as if driving this fast: no swing
+    # Slow down less for a small error (2026-12-22: 9-10 slow-downs a run at 1-3 cm)
+    careful_error_start: 0.055      # [m]     (sim 0.01)
+    careful_error_full: 0.11        # [m]     (sim 0.03)
+    careful_speed: 1.0              # [m/s]   (sim 0.5)
+    ekf_use_accelerometer: false    # the accelerometer reads +4 g standing still: never use it
+    ekf_gyro_bias_samples: 0        # the bridge already removes the bias; the EKF must not do it again
+    camera_calibration_file: ~/.amr/camera.json     # written by "Calibrate camera" in the GUI
+    # [m] home track: tape length, stop this far past its end (- = before it: there is a wall),
+    # an end seen by the camera is believed this near to that place
+    track_home: [3.7, -0.2, 0.6]
+    finish_search_window: 1.0       # [m]     (sim 2.0) the encoder scale is measured on this car
+    max_braking: 1.8                # [m/s^2] measured: from 1.13 m/s it needs 0.38 m
+    # Over the finish at full speed (Omar 2026-12-22): brake this long after the tapes left the picture
+    finish_run_on: 1.0              # [s]
+    finish_room: 1.6                # [m] it brakes in time to stand about this far past the line (Omar: within 2 m)
+    finish_braking: 2.0             # [m/s^2]
+    # Task 2: an obstacle first seen nearer than this cannot be gone round: stop
+    obstacle_stop_distance: 0.35    # [m]     (Task 1 does not use the ultrasonic)
+    task2_search_speed: 2.4         # [m/s] the slider sets the Task 2 speed (was 0.5)
+    obstacle_pass_speed: 1.0        # [m/s] it goes round an obstacle at most this fast
+    obstacle_brake_time: 0.2        # [s] ... and brakes for it this much earlier
+    obstacle_braking: 2.0           # [m/s^2]
+    obstacle_check_distance: 0.7    # [m]
+    obstacle_free_frames: 2         # pictures in a row that must agree
+    obstacle_driver_range: 1.33     # [m] echoes further away only slow it down
+    obstacle_detection_range: 3.0   # [m]
+    lane_change_steering_use: 0.95
+    # The steering has free play. The offset it learned followed every swing of the car and
+    # kept the swing going (4 cm to each side, 1.5 s, logs of 23 Dec): learn it slowly
+    steering_offset_drift_deg: 0.2  # [deg per s]
+    steering_play_doubt: 0.0
+    steering_lags: [0.03, 0.05, 0.08, 0.12]     # [s] measured in the lane changes of 23 Dec: lag 0.04,
+    steering_plays_deg: [0.0, 1.5, 3.0, 4.5]    # [deg] and play about 4
+    obstacle_steady_hits: 5         # of the last 8 readings
+    obstacle_behind_count: 2        # two echoes from behind it: no obstacle
+    lane_change_lead: true          # the S ends straight (22:07: 15 deg crooked without it)
+    lane_change_extra: 0.03         # [m] past the new lane centre: more room beside the obstacle
+    obstacle_camera_check: true     # an echo where the camera sees both tapes go on is no obstacle
+    # The real ultrasonic and IMU rates (the ESP32 firmware runs them at these rates)
+    ultrasonic_rate: 16.0           # [Hz]
+    imu_rate: 100.0                 # [Hz]
+
+    # ---------------- ESP32 link ----------------
+    serial_port: auto               # auto = first CP210x / CH340 / ttyUSB / ttyACM found
+    serial_baud: 460800             # must match SERIAL_BAUD in amr_esp32.ino
+    command_rate: 50.0              # commands sent to the ESP32 [Hz]
+    esp_cmd_timeout_ms: 300         # ESP32 brakes if the Pi is silent this long [ms]
+    gyro_still_time: 0.3            # [s] no encoder counts this long ...
+    gyro_still_range: 0.08          # [rad/s] ... and the yaw gyro this quiet -> the car is still
+    gyro_bias_tau: 5.0              # [s] gyro bias low-pass time constant
+
+    # ---------------- Rear motors and wheel speed PI (runs on the ESP32) ----------------
+    enc_sign_left: -1                # flip (-1) if the GUI shows the left wheel counting
+    enc_sign_right: 1               # down while the car rolls forward
+    motor_sign_left: 1              # flip (-1) if + PWM turns that wheel backwards
+    motor_sign_right: -1
+    wheel_kff: 0.5                 # duty per (m/s)
+    wheel_kp: 0.35                  # duty per (m/s) of speed error
+    wheel_ki: 3.0                   # duty per (m/s * s)
+    wheel_max_duty: 0.95            # 0..1
+    wheel_speed_window: 0.02        # wheel speed measured over this on the ESP32 [s]
+
+    # ---------------- Steering servo (MG996R) ----------------
+    # pulse = centre + centre_steering_angle x us_per_rad, limited to [min, max].
+    # Calibrate in the GUI: centre (wheels straight), then the slope (turn to the
+    # left limit and measure the wheel angle). Negative slope = servo mounted the other way.
+    servo_center_us: 1475.0
+    servo_us_per_rad: 1272.0         # measured; calibration.yaml wins over all these
+    servo_min_us: 1000.0
+    servo_max_us: 1887.0
+
+    # ---------------- MPU6050 mounting ----------------
+    # Which chip axis points to the car's front and to its left (+x, -x, +y, -y, +z, -z).
+    # The car's up axis follows from these two. Check in the GUI: turning the car left
+    # by hand must give a positive yaw rate.
+    imu_forward_axis: '+x'
+    imu_left_axis: '+y'
+
+    # ---------------- Camera (camera_ros + libcamera) ----------------
+    camera_orientation: 0           # 0 or 180 if the camera is mounted upside down
+
+    # ---------------- Web GUI ----------------
+    gui_port: 8080
+    gui_stream_fps: 12.0            # MJPEG streams to the browser [frames/s]
+    gui_jpeg_quality: 70
+    log_rate: 50.0                  # CSV logging rate [Hz]

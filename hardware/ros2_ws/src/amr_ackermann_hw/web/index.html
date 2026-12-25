@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMR car control</title>
+<style>
+  :root { --bg:#0f1218; --card:#181d26; --line:#2a313d; --text:#e6e9ef; --dim:#8d96a7;
+          --ok:#3fb950; --warn:#d29922; --bad:#f85149; --acc:#4c8dff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:10px; padding:8px 14px; background:#121620;
+           border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 12px 0 0; }
+  .pill { padding:2px 9px; border-radius:10px; background:#222a36; color:var(--dim); font-size:12px; }
+  .pill.ok { background:#12361f; color:var(--ok); } .pill.bad { background:#3d1518; color:var(--bad); }
+  .pill.warn { background:#3a2c0c; color:var(--warn); }
+  #estop { margin-left:auto; background:var(--bad); color:#fff; border:0; border-radius:8px;
+           font-weight:700; font-size:16px; padding:10px 22px; cursor:pointer; }
+  main { display:grid; grid-template-columns: minmax(320px, 1.3fr) minmax(300px, 1fr); gap:12px; padding:12px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:0 0 10px; }
+  .col { display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  button { background:#263042; color:var(--text); border:1px solid var(--line); border-radius:7px;
+           padding:8px 14px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--acc); }
+  button.primary { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+  button.on { background:#1d3a66; border-color:var(--acc); }
+  .cam { position:relative; background:#000; border-radius:8px; overflow:hidden; aspect-ratio:4/3; }
+  .cam img { width:100%; height:100%; object-fit:contain; display:block; }
+  .cam .tag { position:absolute; left:8px; top:8px; }
+  .state { font-size:26px; font-weight:700; }
+  .big { font-size:22px; font-weight:600; font-variant-numeric: tabular-nums; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap:8px; }
+  .kv { background:#12161e; border-radius:7px; padding:6px 9px; }
+  .kv .k { color:var(--dim); font-size:11px; } .kv .v { font-variant-numeric: tabular-nums; font-size:15px; }
+  input[type=range] { width:100%; }
+  label { color:var(--dim); font-size:12px; }
+  .slider { display:grid; grid-template-columns: 110px 1fr 60px; gap:8px; align-items:center; }
+  canvas { width:100%; background:#0b0e13; border-radius:8px; display:block; }
+  #joy { width:220px; height:220px; border-radius:50%; background:#12161e; border:1px solid var(--line);
+         position:relative; touch-action:none; margin:auto; }
+  #knob { width:60px; height:60px; border-radius:50%; background:var(--acc); position:absolute;
+          left:80px; top:80px; pointer-events:none; }
+  details summary { cursor:pointer; color:var(--dim); font-weight:600; margin:4px 0; }
+  .num { width:90px; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px; }
+  select { background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px; }
+  .hint { color:var(--dim); font-size:12px; }
+  a { color:var(--acc); }
+</style>
+</head>
+<body>
+<header>
+  <h1>AMR car</h1>
+  <span id="p-esp" class="pill">ESP32</span>
+  <span id="p-imu" class="pill">IMU</span>
+  <span id="p-cam" class="pill">Camera</span>
+  <span id="p-lane" class="pill">Lane</span>
+  <span id="p-us" class="pill">Ultrasonic</span>
+  <span id="p-mode" class="pill">mode</span>
+  <span id="p-pi" class="pill">Pi</span>
+  <button id="estop" title="Space bar">E-STOP</button>
+</header>
+
+<main>
+  <div class="col">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Camera</h2>
+        <div class="row">
+          <button id="v-camera" class="on">Raw camera</button>
+          <button id="v-lane">What the computer sees</button>
+          <button id="v-off">Off</button>
+        </div>
+      </div>
+      <div class="cam" style="margin-top:8px"><img id="camimg" alt=""><span id="camtag" class="pill tag"></span></div>
+    </div>
+
+    <div class="card">
+      <h2>Map (EKF, odom frame) and speed</h2>
+      <canvas id="map" height="260"></canvas>
+      <div style="height:8px"></div>
+      <canvas id="speed" height="120"></canvas>
+      <div class="hint">Blue: wheel speed target, green: measured. Red squares: obstacles the ultrasonic confirmed.</div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <h2>Tasks</h2>
+      <div class="row" style="justify-content:space-between">
+        <div><div class="k hint">Driver state</div><div id="state" class="state">-</div></div>
+        <div style="text-align:right"><div class="hint">Run time</div><div id="runtime" class="big">-</div></div>
+      </div>
+      <div class="row" style="margin:10px 0">
+        <button class="primary" id="start1">Start Task 1</button>
+        <button class="primary" id="start2">Start Task 2</button>
+        <button id="stop">Stop</button>
+        <button id="log">Record log</button>
+      </div>
+      <div class="slider"><label>Task 1 speed</label><input id="t1" type="range" min="0.2" max="2.6" step="0.05"><span id="t1v"></span></div>
+      <div class="slider"><label>Task 2 speed</label><input id="t2" type="range" min="0.2" max="2.6" step="0.05"><span id="t2v"></span></div>
+      <div class="slider"><label>Obstacle sure from</label><input id="se" type="range" min="0.2" max="1.3" step="0.05"><span id="sev"></span></div>
+      <div class="hint" id="se-hint"></div>
+      <div class="row" style="margin-top:8px"><label>Obstacle priority</label>
+        <button id="ef">BOTH: Ultrasonic AND Camera</button>
+      </div>
+      <div class="hint" id="ef-hint"></div>
+      <div class="row" style="margin-top:8px"><label>Track</label>
+        <button id="tr-home"></button><button id="tr-college"></button>
+      </div>
+      <div class="row" style="margin-top:8px"><label>Camera</label>
+        <button id="cam-cal">Calibrate camera</button><button id="cam-forget">Forget</button>
+        <span id="cam-state" class="pill"></span>
+      </div>
+      <div class="hint">Calibrate camera: car standing exactly in the middle of the lane, pointing straight along it.</div>
+      <div class="hint">Put the car behind the start line, keep it still, press Start. Speeds apply at the next start.</div>
+    </div>
+
+    <div class="card">
+      <h2>Live data</h2>
+      <div class="grid" id="kv"></div>
+    </div>
+
+    <div class="card">
+      <h2>Manual driving</h2>
+      <div class="row">
+        <button id="m-manual">Manual mode</button>
+        <button id="m-auto">Autonomous mode</button>
+      </div>
+      <div class="slider" style="margin-top:8px"><label>Max manual speed</label><input id="mmax" type="range" min="0.1" max="2.6" step="0.05" value="0.6"><span id="mmaxv"></span></div>
+      <div id="joy"><div id="knob"></div></div>
+      <div class="hint" style="text-align:center">Drag the circle, or W/A/S/D or the arrow keys. Release = brake.</div>
+    </div>
+
+    <div class="card">
+      <h2>Calibration</h2>
+      <div class="hint">Changes go to the ESP32 at once. Press Save to keep them after a restart (~/.amr/calibration.yaml).</div>
+      <details open>
+        <summary>Steering servo</summary>
+        <div class="row"><button id="t-mode">Enter test mode</button><span class="hint">Test mode: the wheels only move from this panel.</span></div>
+        <div class="slider"><label>Centre [us]</label><input id="c-servo_center_us" type="range" min="1200" max="1800" step="1"><span id="c-servo_center_usv"></span></div>
+        <div class="row">
+          <label>us / deg</label><input class="num" id="c-servo_us_per_deg" type="number" step="0.1">
+          <label>min us</label><input class="num" id="c-servo_min_us" type="number" step="1">
+          <label>max us</label><input class="num" id="c-servo_max_us" type="number" step="1">
+        </div>
+        <div class="row" style="margin-top:6px">
+          <button data-steer="1">Full left</button><button data-steer="0">Straight</button><button data-steer="-1">Full right</button>
+          <span class="hint" id="servo-now"></span>
+        </div>
+        <div class="hint">At "Full left" the inner (left) front wheel must turn to the max_steering_angle of the sim (25 deg). Adjust us/deg until it does; negative if it turns the wrong way.</div>
+      </details>
+      <details>
+        <summary>Motors and encoders</summary>
+        <div class="slider"><label>Left duty</label><input id="d-left" type="range" min="-0.6" max="0.6" step="0.01" value="0.25"><span id="d-leftv"></span></div>
+        <div class="slider"><label>Right duty</label><input id="d-right" type="range" min="-0.6" max="0.6" step="0.01" value="0.25"><span id="d-rightv"></span></div>
+        <div class="row"><button id="hold">Hold to run (wheels in the air!)</button><button id="encreset">Zero counts</button></div>
+        <div class="grid" id="enc"></div>
+        <div class="row" style="margin-top:6px">
+          <label>enc L</label><select id="c-enc_sign_left"><option>1</option><option>-1</option></select>
+          <label>enc R</label><select id="c-enc_sign_right"><option>1</option><option>-1</option></select>
+          <label>motor L</label><select id="c-motor_sign_left"><option>1</option><option>-1</option></select>
+          <label>motor R</label><select id="c-motor_sign_right"><option>1</option><option>-1</option></select>
+        </div>
+        <div class="row"><label>m / count</label><input class="num" id="c-encoder_resolution" type="number" step="0.000001" style="width:120px"></div>
+        <div class="hint">+ duty must turn the wheel forward and make its count go up. Turn one wheel exactly once by hand: counts per turn should be ~375 (0.267 m / count = m per count).</div>
+      </details>
+      <details>
+        <summary>Wheel speed PI (ESP32)</summary>
+        <div class="row">
+          <label>kff</label><input class="num" id="c-wheel_kff" type="number" step="0.01">
+          <label>kp</label><input class="num" id="c-wheel_kp" type="number" step="0.01">
+          <label>ki</label><input class="num" id="c-wheel_ki" type="number" step="0.1">
+          <label>max duty</label><input class="num" id="c-wheel_max_duty" type="number" step="0.05">
+        </div>
+        <div class="hint">Tune with Manual mode on the floor and watch the speed plot: target (blue) vs measured (green).</div>
+      </details>
+      <details>
+        <summary>IMU mounting</summary>
+        <div class="row">
+          <label>front</label><select id="c-imu_forward_axis"></select>
+          <label>left</label><select id="c-imu_left_axis"></select>
+          <span class="hint" id="imu-now"></span>
+        </div>
+        <div class="hint">Turn the car left by hand: yaw rate must be positive. Tilt its nose down: accel x must go positive.</div>
+      </details>
+      <div class="row" style="margin-top:10px"><button class="primary" id="save">Save calibration</button><span class="hint" id="saved"></span></div>
+    </div>
+
+    <div class="card">
+      <h2>Logs</h2>
+      <div id="logs" class="hint">-</div>
+      <h2 style="margin-top:10px">ESP32 messages</h2>
+      <div id="esplog" class="hint" style="font-family:monospace"></div>
+    </div>
+
+    <div class="card">
+      <h2>Raspberry Pi</h2>
+      <div class="row"><button id="pi-off">Shut down</button></div>
+      <div id="off-box" hidden style="margin-top:8px">
+        <div>Are you sure you want to shut down? Type: <b>shutdown</b></div>
+        <div class="row" style="margin-top:6px">
+          <input id="off-text" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" style="font-size:16px; width:140px">
+          <button id="off-ok" disabled>OK</button><button id="off-cancel">Cancel</button>
+        </div>
+      </div>
+      <div class="hint" id="off-hint">Before you take the power away. Not possible during a run.</div>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const post = (url, body) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                        body: JSON.stringify(body || {})}).catch(() => {});
+const f = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? '-' : Number(v).toFixed(d);
+const deg = (r) => r * 180 / Math.PI;
+let S = null;            // last state
+let calLoaded = false;
+let encZero = [0, 0];
+let maxCenter = 0.38;    // rad, updated from the bridge
+
+// ---------------- camera ----------------
+function setView(v) {
+  for (const b of ['camera', 'lane', 'off']) $('v-' + b).classList.toggle('on', b === v);
+  $('camimg').src = v === 'off' ? '' : '/stream/' + v + '?t=' + Date.now();
+}
+$('v-camera').onclick = () => setView('camera');
+$('v-lane').onclick = () => setView('lane');
+$('v-off').onclick = () => setView('off');
+setView('camera');
+
+// ---------------- tasks ----------------
+$('estop').onclick = () => { post('/api/estop'); setManual(false); };
+$('start1').onclick = () => { setManual(false); post('/api/task', {task: 1}); };
+$('start2').onclick = () => { setManual(false); post('/api/task', {task: 2}); };
+$('stop').onclick = () => post('/api/task', {task: 0});
+$('log').onclick = () => post('/api/log', {on: !(S && S.logging)});
+function sendSpeeds() {
+  $('t1v').textContent = f($('t1').value) + ' m/s';
+  $('t2v').textContent = f($('t2').value) + ' m/s';
+  post('/api/speeds', {t1: +$('t1').value, t2: +$('t2').value});
+}
+$('t1').oninput = $('t2').oninput = sendSpeeds;
+
+let seTouched = 0;
+$('se').oninput = () => {
+  seTouched = Date.now();
+  $('sev').textContent = f($('se').value) + ' m';
+  post('/api/sure_echo', {d: +$('se').value});
+};
+
+let echoFirst = false;
+$('ef').onclick = () => post('/api/echo_first', {on: !echoFirst});
+
+for (const t of ['home', 'college']) $('tr-' + t).onclick = () => post('/api/track', {name: t});
+$('cam-cal').onclick = () => post('/api/calibrate_camera', {on: true});
+$('cam-forget').onclick = () => post('/api/calibrate_camera', {on: false});
+
+// ---------------- manual driving ----------------
+let manual = false, joy = {x: 0, y: 0}, keys = {};
+function setManual(on) {
+  manual = on;
+  $('m-manual').classList.toggle('on', on);
+  $('m-auto').classList.toggle('on', !on);
+}
+$('m-manual').onclick = () => { setManual(true); testMode(false); post('/api/mode', {mode: 'manual'}); };
+$('m-auto').onclick = () => { setManual(false); testMode(false); post('/api/mode', {mode: 'auto'}); };
+$('mmax').oninput = () => $('mmaxv').textContent = f($('mmax').value) + ' m/s';
+$('mmax').oninput();
+const joyEl = $('joy'), knob = $('knob');
+function joyMove(e) {
+  const r = joyEl.getBoundingClientRect();
+  let x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = -(e.clientY - r.top - r.height / 2) / (r.height / 2);
+  const n = Math.hypot(x, y); if (n > 1) { x /= n; y /= n; }
+  joy = {x, y};
+  knob.style.left = (80 + x * 80) + 'px'; knob.style.top = (80 - y * 80) + 'px';
+}
+joyEl.addEventListener('pointerdown', (e) => { joyEl.setPointerCapture(e.pointerId); joyMove(e); });
+joyEl.addEventListener('pointermove', (e) => { if (joyEl.hasPointerCapture(e.pointerId)) joyMove(e); });
+const joyEnd = () => { joy = {x: 0, y: 0}; knob.style.left = '80px'; knob.style.top = '80px'; };
+joyEl.addEventListener('pointerup', joyEnd); joyEl.addEventListener('pointercancel', joyEnd);
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); $('estop').click(); return; }
+  keys[e.key.toLowerCase()] = true;
+});
+window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+setInterval(() => {
+  if (!manual) return;
+  let y = joy.y, x = joy.x;
+  if (keys['w'] || keys['arrowup']) y = 1;
+  if (keys['s'] || keys['arrowdown']) y = -1;
+  if (keys['a'] || keys['arrowleft']) x = -1;
+  if (keys['d'] || keys['arrowright']) x = 1;
+  post('/api/manual', {v: y * $('mmax').value, steer: -x * maxCenter});
+}, 50);
+
+// ---------------- shut down the Raspberry Pi ----------------
+// (letters typed in a text field do not drive the car: see keydown above)
+const offTyped = () => $('off-text').value.replace(/\s/g, '').toLowerCase() === 'shutdown';
+function offBox(open) {
+  $('off-box').hidden = !open;
+  $('off-text').value = '';
+  $('off-ok').disabled = true;
+  if (open) { keys = {}; $('off-text').focus(); }
+}
+$('pi-off').onclick = () => offBox(true);
+$('off-cancel').onclick = () => offBox(false);
+$('off-text').oninput = () => { $('off-ok').disabled = !offTyped(); };
+$('off-text').onkeydown = (e) => {
+  if (e.key === 'Enter') $('off-ok').click();
+  if (e.key === 'Escape') offBox(false);
+};
+$('off-ok').onclick = async () => {
+  if (!offTyped()) return;
+  offBox(false);
+  $('pi-off').disabled = true;
+  const r = await post('/api/shutdown', {confirm: 'shutdown'});
+  if (r && r.ok) {
+    setManual(false);
+    $('off-hint').textContent = 'Shutting down: wait 30 s until the green light stops, then cut the power.';
+  } else {
+    const why = r ? (await r.json().catch(() => ({}))).error : 'no connection';
+    $('off-hint').textContent = 'NOT shut down: ' + (why || 'error');
+    $('pi-off').disabled = false;
+  }
+};
+
+// ---------------- calibration ----------------
+let testing = false, testSteer = 0, holding = false;
+function testMode(on) {
+  testing = on;
+  $('t-mode').classList.toggle('on', on);
+  $('t-mode').textContent = on ? 'Leave test mode' : 'Enter test mode';
+  if (on) { setManual(false); post('/api/mode', {mode: 'test'}); }
+}
+$('t-mode').onclick = () => { if (testing) { testMode(false); post('/api/mode', {mode: 'estop'}); } else testMode(true); };
+document.querySelectorAll('[data-steer]').forEach(b => b.onclick = () => {
+  if (!testing) testMode(true);
+  testSteer = +b.dataset.steer * maxCenter;
+});
+for (const id of ['d-left', 'd-right']) { $(id).oninput = () => $(id + 'v').textContent = f($(id).value); $(id).oninput(); }
+const hold = $('hold');
+hold.addEventListener('pointerdown', () => { if (!testing) testMode(true); holding = true; });
+for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) hold.addEventListener(ev, () => holding = false);
+setInterval(() => {
+  if (!testing) return;
+  post('/api/test', {left: holding ? +$('d-left').value : 0, right: holding ? +$('d-right').value : 0, steer: testSteer});
+}, 100);
+$('encreset').onclick = () => { if (S && S.hw) encZero = [S.hw.enc_left || 0, S.hw.enc_right || 0]; };
+
+const CAL_NUM = ['servo_center_us', 'servo_min_us', 'servo_max_us', 'encoder_resolution', 'wheel_kff', 'wheel_kp', 'wheel_ki', 'wheel_max_duty'];
+const CAL_SEL = ['enc_sign_left', 'enc_sign_right', 'motor_sign_left', 'motor_sign_right', 'imu_forward_axis', 'imu_left_axis'];
+for (const id of ['c-imu_forward_axis', 'c-imu_left_axis'])
+  for (const a of ['+x', '-x', '+y', '-y', '+z', '-z']) { const o = document.createElement('option'); o.textContent = a; $(id).appendChild(o); }
+function loadCal(c) {
+  for (const k of CAL_NUM) $('c-' + k).value = c[k];
+  for (const k of CAL_SEL) $('c-' + k).value = String(c[k]);
+  $('c-servo_us_per_deg').value = (c.servo_us_per_rad * Math.PI / 180).toFixed(2);
+  $('c-servo_center_usv').textContent = c.servo_center_us;
+  calLoaded = true;
+}
+function sendCal(extra) {
+  const body = {};
+  for (const k of CAL_NUM) body[k] = +$('c-' + k).value;
+  for (const k of CAL_SEL) body[k] = k.startsWith('imu') ? $('c-' + k).value : +$('c-' + k).value;
+  body.servo_us_per_rad = +$('c-servo_us_per_deg').value * 180 / Math.PI;
+  Object.assign(body, extra || {});
+  $('c-servo_center_usv').textContent = body.servo_center_us;
+  post('/api/config', body);
+}
+for (const k of [...CAL_NUM, ...CAL_SEL, 'servo_us_per_deg']) $('c-' + k).addEventListener('change', () => sendCal());
+$('c-servo_center_us').addEventListener('input', () => sendCal());
+$('save').onclick = () => { sendCal({save: true}); $('saved').textContent = 'saved ' + new Date().toLocaleTimeString(); };
+
+// ---------------- drawing ----------------
+function drawMap(s) {
+  const c = $('map'), ctx = c.getContext('2d');
+  const W = c.width = c.clientWidth, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  const pts = s.path || [];
+  let xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  if (s.pose) { xs.push(s.pose[0]); ys.push(s.pose[1]); }
+  for (const o of s.obstacles || []) { xs.push(o[0]); ys.push(o[1]); }
+  let x0 = Math.min(-0.5, ...xs), x1 = Math.max(10.5, ...xs), y0 = Math.min(-1, ...ys), y1 = Math.max(1, ...ys);
+  const sc = Math.min(W / (x1 - x0), H / (y1 - y0));
+  const cx = (x) => (x - x0) * sc + (W - (x1 - x0) * sc) / 2;
+  const cy = (y) => H - ((y - y0) * sc + (H - (y1 - y0) * sc) / 2);
+  ctx.strokeStyle = '#1c222c'; ctx.lineWidth = 1;
+  for (let x = Math.ceil(x0); x <= x1; x++) { ctx.beginPath(); ctx.moveTo(cx(x), 0); ctx.lineTo(cx(x), H); ctx.stroke(); }
+  for (let y = Math.ceil(y0); y <= y1; y++) { ctx.beginPath(); ctx.moveTo(0, cy(y)); ctx.lineTo(W, cy(y)); ctx.stroke(); }
+  ctx.strokeStyle = '#4c8dff'; ctx.lineWidth = 2; ctx.beginPath();
+  pts.forEach((p, i) => i ? ctx.lineTo(cx(p[0]), cy(p[1])) : ctx.moveTo(cx(p[0]), cy(p[1]))); ctx.stroke();
+  ctx.fillStyle = '#f85149';
+  for (const o of s.obstacles || []) ctx.fillRect(cx(o[0]) - 6, cy(o[1]) - 6, 12, 12);
+  if (s.pose) {
+    const [x, y, yaw] = s.pose; ctx.save(); ctx.translate(cx(x), cy(y)); ctx.rotate(-yaw);
+    ctx.fillStyle = '#e6e9ef'; ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(-8, 7); ctx.lineTo(-8, -7); ctx.fill(); ctx.restore();
+  }
+  ctx.fillStyle = '#8d96a7'; ctx.font = '11px system-ui'; ctx.fillText('1 m grid', 6, 14);
+}
+function drawSpeed(s) {
+  const c = $('speed'), ctx = c.getContext('2d');
+  const W = c.width = c.clientWidth, H = c.height, h = s.history || [];
+  ctx.clearRect(0, 0, W, H);
+  if (h.length < 2) return;
+  const vmax = Math.max(0.5, ...h.map(p => Math.max(Math.abs(p[1]), Math.abs(p[2]))));
+  const t0 = h[0][0], t1 = h[h.length - 1][0];
+  const X = (t) => (t - t0) / Math.max(1e-3, t1 - t0) * W, Y = (v) => H / 2 - v / vmax * (H / 2 - 6);
+  ctx.strokeStyle = '#2a313d'; ctx.beginPath(); ctx.moveTo(0, H / 2); ctx.lineTo(W, H / 2); ctx.stroke();
+  for (const [i, col] of [[1, '#4c8dff'], [2, '#3fb950']]) {
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
+    h.forEach((p, k) => k ? ctx.lineTo(X(p[0]), Y(p[i])) : ctx.moveTo(X(p[0]), Y(p[i]))); ctx.stroke();
+  }
+  ctx.fillStyle = '#8d96a7'; ctx.font = '11px system-ui'; ctx.fillText('±' + vmax.toFixed(1) + ' m/s', 6, 12);
+}
+function pill(id, cls, text) { const e = $(id); e.className = 'pill ' + cls; e.textContent = text; }
+
+function render(s) {
+  const hw = s.hw || {};
+  if (hw.max_center_deg) maxCenter = hw.max_center_deg * Math.PI / 180;
+  pill('p-esp', hw.connected ? (hw.esp_timeout ? 'warn' : 'ok') : 'bad',
+       hw.connected ? `ESP32 ${hw.rate_hz} Hz` : 'ESP32 not connected');
+  pill('p-imu', hw.imu_ok ? 'ok' : 'bad', hw.imu_ok ? 'IMU' : 'IMU missing');
+  pill('p-cam', s.camera_fps > 5 ? 'ok' : 'bad', `Camera ${s.camera_fps} fps`);
+  pill('p-lane', s.lane ? 'ok' : 'warn', s.lane ? 'Lane seen' : 'No lane');
+  pill('p-us', s.obstacle_detected ? 'warn' : 'ok', hw.ultrasonic !== null && hw.ultrasonic !== undefined ? `US ${f(hw.ultrasonic)} m` : 'US no echo');
+  pill('p-mode', hw.mode === 'estop' ? 'bad' : 'ok', 'mode: ' + (hw.mode || '-'));
+  const pi = s.pi || {};
+  pill('p-pi', pi.temp > 75 ? 'warn' : 'ok', `Pi ${f(pi.load, 1)} load ${pi.temp ? f(pi.temp, 0) + '°C' : ''}`);
+  if (hw.mode === 'estop') { if (manual) setManual(false); if (testing) testMode(false); }
+
+  $('state').textContent = s.driver_state || '-';
+  $('runtime').textContent = s.run_time === null ? '-' : f(s.run_time, 2) + ' s' + (s.run_finished ? '' : ' …');
+  $('log').classList.toggle('on', !!s.logging);
+  $('log').textContent = s.logging ? 'Stop log' : 'Record log';
+  if (!$('t1').dataset.init && s.speeds) {
+    $('t1').max = $('t2').max = s.max_velocity;
+    $('t1').value = s.speeds[0]; $('t2').value = s.speeds[1];
+    $('t1v').textContent = f(s.speeds[0]) + ' m/s'; $('t2v').textContent = f(s.speeds[1]) + ' m/s';
+    $('t1').dataset.init = 1;
+  }
+  if (s.sure_echo && Date.now() - seTouched > 1500) {      // always what the car really uses
+    const [d, normal] = s.sure_echo, changed = Math.abs(d - normal) > 0.001;
+    $('se').value = d; $('sev').textContent = f(d) + ' m';
+    $('sev').style.color = changed ? '#ffb020' : '';
+    $('se-hint').textContent = `Task 2, next start. Normal: ${f(normal)} m`
+      + (changed ? ' (CHANGED, set it back for college)' : '');
+  }
+  echoFirst = !!s.echo_first;
+  $('ef').textContent = echoFirst ? 'ULTRASONIC first' : 'BOTH: Ultrasonic AND Camera';
+  $('ef').style.color = echoFirst ? '#ffb020' : '';
+  $('ef').style.borderColor = echoFirst ? '#ffb020' : '';
+  $('ef-hint').textContent = echoFirst
+    ? 'Task 2, next start. An obstacle heard from beyond the "Obstacle sure from" distance: the camera cannot say no. Low = floor joints may count too'
+    : 'Task 2, next start. Normal: the camera can say no (both tapes go on behind it)';
+  for (const [t, name] of [['home', 'Home'], ['college', 'College']]) {
+    const [length, past] = (s.tracks || {})[t] || [null, null];
+    $('tr-' + t).textContent = `${name} ${f(length, 1)} m`;
+    $('tr-' + t).title = `stops ${f(Math.abs(past), 1)} m ${past < 0 ? 'before' : 'past'} the end of the tapes`;
+    $('tr-' + t).classList.toggle('on', s.track === t);
+  }
+  pill('cam-state', s.camera_calibrated ? 'ok' : 'warn', s.camera_calibrated ? 'calibrated' : 'not calibrated');
+  const learned = s.learned || {}, ld = (n) => learned[n] == null ? '-' : f(deg(learned[n]), 1) + '°';
+  const lane = s.lane || [null, null, null], pose = s.pose || [null, null, null, null, null];
+  const items = [
+    ['Speed (EKF)', f(pose[3]) + ' m/s'], ['Speed cmd', f(s.cmd_v) + ' m/s'],
+    ['Steering cmd', f(deg(s.cmd_steer || 0), 1) + '°'], ['Wheel L / R', f(hw.v_left) + ' / ' + f(hw.v_right)],
+    ['PWM L / R', f(hw.pwm_left) + ' / ' + f(hw.pwm_right)], ['Servo', (hw.servo_us || '-') + ' us'],
+    ['Lane offset', lane[0] === null ? '-' : f(lane[0] * 100, 1) + ' cm'], ['Lane heading', lane[1] === null ? '-' : f(deg(lane[1]), 1) + '°'],
+    ['Lane width', lane[2] === null ? '-' : f(lane[2] * 100, 1) + ' cm'], ['Ultrasonic', hw.ultrasonic == null ? 'no echo' : f(hw.ultrasonic) + ' m'],
+    ['Obstacle', s.obstacle_distance == null ? '-' : f(s.obstacle_distance) + ' m'], ['Yaw rate', f(hw.gyro && hw.gyro[2], 3) + ' rad/s'],
+    ['EKF x, y', f(pose[0]) + ', ' + f(pose[1])], ['EKF yaw', f(deg(pose[2] || 0), 1) + '°'],
+    ['Learned steering offset', ld('steering_offset')], ['Learned camera turn', ld('camera_yaw')],
+    ['Learned camera tilt', ld('camera_tilt')], ['Learned camera lean', ld('camera_roll')],
+    ['ESP32 CPU', (hw.esp_cpu ?? '-') + ' %'], ['Link errors', (hw.bad_frames ?? 0) + ' bad / ' + (hw.lost_frames ?? 0) + ' lost'],
+  ];
+  $('kv').innerHTML = '';
+  for (const [k, v] of items) {
+    const d = document.createElement('div'); d.className = 'kv';
+    const a = document.createElement('div'); a.className = 'k'; a.textContent = k;
+    const b = document.createElement('div'); b.className = 'v'; b.textContent = v;
+    d.append(a, b); $('kv').appendChild(d);
+  }
+  const res = (hw.calibration || {}).encoder_resolution || 0.000712;
+  const el = (hw.enc_left || 0) - encZero[0], er = (hw.enc_right || 0) - encZero[1];
+  $('enc').innerHTML = '';
+  for (const [k, v] of [['Counts L', el], ['Counts R', er], ['Distance L', f(el * res, 3) + ' m'], ['Distance R', f(er * res, 3) + ' m'],
+                         ['Speed L', f(hw.v_left) + ' m/s'], ['Speed R', f(hw.v_right) + ' m/s']]) {
+    const d = document.createElement('div'); d.className = 'kv';
+    const a = document.createElement('div'); a.className = 'k'; a.textContent = k;
+    const b = document.createElement('div'); b.className = 'v'; b.textContent = v;
+    d.append(a, b); $('enc').appendChild(d);
+  }
+  $('servo-now').textContent = `servo ${hw.servo_us || '-'} us, steering ±${f(deg(maxCenter), 1)}°`;
+  $('imu-now').textContent = hw.gyro ? `yaw rate ${f(hw.gyro[2], 3)}  accel x ${f(hw.accel[0])} y ${f(hw.accel[1])} z ${f(hw.accel[2])}` : '';
+  if (!calLoaded && hw.calibration) loadCal(hw.calibration);
+  $('esplog').textContent = (hw.esp_log || []).join('\n');
+  $('esplog').style.whiteSpace = 'pre-wrap';
+  drawMap(s); drawSpeed(s);
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/state', {cache: 'no-store'});
+    S = await r.json();
+    render(S);
+  } catch (e) { pill('p-esp', 'bad', 'GUI offline'); }
+  setTimeout(poll, 100);
+}
+async function pollLogs() {
+  try {
+    const list = await (await fetch('/api/logs')).json();
+    const box = $('logs'); box.innerHTML = '';
+    if (!list.length) box.textContent = 'No logs yet. Press "Record log" before a run.';
+    for (const l of list.slice(0, 15)) {
+      const a = document.createElement('a'); a.href = '/logs/' + encodeURIComponent(l.name);
+      a.textContent = `${l.name} (${(l.size / 1024).toFixed(0)} kB)`;
+      box.appendChild(a); box.appendChild(document.createElement('br'));
+    }
+  } catch (e) {}
+  setTimeout(pollLogs, 3000);
+}
+poll(); pollLogs();
+</script>
+</body>
+</html>

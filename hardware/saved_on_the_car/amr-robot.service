@@ -1,0 +1,13 @@
+[Unit]
+Description=AMR car (ROS 2: ESP32 bridge, camera, lane detector, EKF, driver, web GUI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ahmed
+ExecStart=/bin/bash -c 'source /opt/ros/jazzy/setup.bash && source /home/ahmed/code/ros2_ws/install/setup.bash && exec ros2 launch amr_ackermann_hw robot.launch.py'
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

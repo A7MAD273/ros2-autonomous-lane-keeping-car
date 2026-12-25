@@ -1,0 +1,103 @@
+# =====================================================================================
+#  Real car settings. Loaded AFTER amr_ackermann_sim/config/parameters.yaml, so:
+#    * every number of the car that is the same as in the simulation stays in the sim file
+#      (one source of truth: wheelbase, track, camera height and tilt, lane detector, EKF,
+#      driver gains, lane change ...)
+#    * this file only (a) replaces the few sim numbers that differ on the real car and
+#      (b) adds the hardware settings (ESP32 link, motors, servo, IMU mounting).
+#  The calibration page of the web GUI changes the hardware settings live and saves them
+#  to ~/.amr/calibration.yaml, which is loaded last (it wins over this file).
+#  SI units (m, s, rad) unless the name says otherwise.
+# =====================================================================================
+/**:
+  ros__parameters:
+    use_sim_time: false
+
+    # ---------------- Real-car values that replace simulation values ----------------
+    # Encoder: measured on the car, 1 m pushed by hand = 2300 counts (4 times).
+    encoder_resolution: 0.000435    # [m per count]
+    encoder_speed_window: 6         # samples (10 ms each) used for the speed on the Pi
+    max_velocity: 2.4               # [m/s] also the end of the speed sliders. Reached so far: 1.94
+    # Start-of-testing speeds, also the defaults of the GUI sliders. Raise them step by step.
+    task1_speed: 0.3                # [m/s]
+    task2_speed: 0.3                # [m/s]
+    task2_final_speed: 1.2          # [m/s] after both obstacles are passed
+    # Omar: start at the set speed at once and keep it. The motors really give 1 to 2 m/s^2; at 3
+    # the command never holds them back.
+    max_acceleration: 3.0           # [m/s^2]
+    max_braking: 1.8                # [m/s^2] measured: from 1.13 m/s it needs 0.38 m
+    # From a steering command to the yaw rate the car needs ~0.26 s: about 0.15 s in which
+    # nothing happens, the rest is the servo turning (logs of 22 Dec).
+    steering_other_delay: 0.15      # [s]
+    heading_lead_model: true        # steer for the heading the car will have when the wheels follow:
+    heading_lead: 1.0               # less shaking (model with the noise of the college runs)
+    heading_time: 0.18              # [s]
+    # slow down only when really off the line (0.01 / 0.03 / 0.5 made it brake at 1 to 3 cm, about once a metre)
+    careful_error_start: 0.025      # [m]
+    careful_error_full: 0.07        # [m]
+    careful_speed: 0.7              # [m/s]
+    obstacle_stop_distance: 0.5     # Task 2: obstacle first seen nearer than this = stop [m]
+    task2_search_speed: 0.8         # [m/s] no cap: the slider decides
+    obstacle_camera_check: true     # an echo where the camera sees both tapes go on is no obstacle
+    # EKF: esp32_bridge already takes the gyro bias off (learned while the car stands still), and
+    # the accelerometer of this MPU6050 reads +4 g forward: never use it.
+    ekf_gyro_bias_samples: 0
+    ekf_use_accelerometer: false
+    # Camera: result of the "Calibrate camera" button, kept after a restart
+    camera_calibration_file: ~/.amr/camera.json
+    # The track is chosen in the web GUI. College = tape_length and finish_overrun of the
+    # simulation file (10 m, stop 0.5 m past the tapes); home = this: [length, how far past the end
+    # to stop (- = before it, there is a wall), how near to that place an end is believed]
+    track_home: [3.7, -0.2, 0.6]    # [m]
+    # The encoder scale is measured on this car: a tape end further than this from where the wheels
+    # expect it is not the finish
+    finish_search_window: 1.0       # [m]
+    # The real ultrasonic and IMU rates (the ESP32 firmware runs them at these rates)
+    ultrasonic_rate: 16.0           # [Hz]
+    imu_rate: 100.0                 # [Hz]
+
+    # ---------------- ESP32 link ----------------
+    serial_port: auto               # auto = first CP210x / CH340 / ttyUSB / ttyACM found
+    serial_baud: 460800             # must match SERIAL_BAUD in amr_esp32.ino
+    command_rate: 50.0              # commands sent to the ESP32 [Hz]
+    esp_cmd_timeout_ms: 300         # ESP32 brakes if the Pi is silent this long [ms]
+    # Gyro bias: learned while both encoders are still (rate sent as 0 then)
+    gyro_still_time: 0.3            # [s] no encoder counts this long -> car still
+    gyro_still_range: 0.08          # [rad/s] ... and the gyro moves less than this
+    gyro_bias_tau: 5.0              # [s] bias low-pass time constant
+
+    # ---------------- Rear motors and wheel speed PI (runs on the ESP32) ----------------
+    enc_sign_left: -1               # flip (-1) if the GUI shows the left wheel counting
+    enc_sign_right: 1               # down while the car rolls forward
+    motor_sign_left: 1              # flip (-1) if + PWM turns that wheel backwards
+    motor_sign_right: -1
+    wheel_kff: 0.5                  # duty per (m/s), measured on the car
+    wheel_kp: 0.35                  # duty per (m/s) of speed error
+    wheel_ki: 3.0                   # duty per (m/s * s)
+    wheel_max_duty: 0.95            # 0..1
+    wheel_speed_window: 0.02        # wheel speed measured over this on the ESP32 [s]
+
+    # ---------------- Steering servo (MG996R) ----------------
+    # pulse = centre + centre_steering_angle x us_per_rad, limited to [min, max].
+    # Calibrate in the GUI: centre (wheels straight), then the slope (turn to the
+    # left limit and measure the wheel angle). Negative slope = servo mounted the other way.
+    servo_center_us: 1475.0        # wheels straight (measured while driving)
+    servo_us_per_rad: 1272.0        # measured on the car (2x the horn estimate)
+    servo_min_us: 1000.0
+    servo_max_us: 1887.0
+
+    # ---------------- MPU6050 mounting ----------------
+    # Which chip axis points to the car's front and to its left (+x, -x, +y, -y, +z, -z).
+    # The car's up axis follows from these two. Check in the GUI: turning the car left
+    # by hand must give a positive yaw rate.
+    imu_forward_axis: '+x'
+    imu_left_axis: '+y'
+
+    # ---------------- Camera (camera_ros + libcamera) ----------------
+    camera_orientation: 0           # 0 or 180 if the camera is mounted upside down
+
+    # ---------------- Web GUI ----------------
+    gui_port: 8080
+    gui_stream_fps: 12.0            # MJPEG streams to the browser [frames/s]
+    gui_jpeg_quality: 70
+    log_rate: 50.0                  # CSV logging rate [Hz]
