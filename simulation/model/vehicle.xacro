@@ -1,0 +1,551 @@
+<?xml version="1.0"?>
+<!--
+  Ackermann-steered AMR (MCT443s). Rear-wheel drive (two DC motors), servo steering.
+  Frame convention: base_link sits at the centre of the rear axle, at axle height.
+  x forward, y left, z up.
+-->
+<robot name="amr_ackermann" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- All numbers come from config/parameters.yaml (the single source of truth) -->
+  <xacro:property name="P" value="${xacro.load_yaml('$(find amr_ackermann_sim)/config/parameters.yaml')['/**']['ros__parameters']}"/>
+
+  <xacro:property name="L" value="${P['wheelbase']}"/>
+  <xacro:property name="T" value="${P['track_width']}"/>
+  <xacro:property name="T_kp" value="${P['kingpin_spacing']}"/>
+  <xacro:property name="o_f" value="${P['front_overhang']}"/>
+  <xacro:property name="o_r" value="${P['rear_overhang']}"/>
+  <xacro:property name="r_w" value="${P['wheel_radius']}"/>
+  <xacro:property name="w_w" value="${P['wheel_width']}"/>
+  <xacro:property name="c_w" value="${P['chassis_width']}"/>
+  <xacro:property name="c_h" value="${P['chassis_height']}"/>
+  <xacro:property name="m_c" value="${P['chassis_mass']}"/>
+  <xacro:property name="m_w" value="${P['wheel_mass']}"/>
+  <xacro:property name="d_max" value="${P['max_steering_angle']}"/>
+  <xacro:property name="d_rate" value="${P['max_steering_angular_velocity']}"/>
+  <xacro:property name="d_eff" value="${P['max_steering_effort']}"/>
+  <xacro:property name="w_max" value="${P['max_velocity'] / r_w}"/>
+  <xacro:property name="tau_max" value="${P['max_wheel_effort']}"/>
+
+  <!-- Derived geometry -->
+  <xacro:property name="c_len" value="${o_r + L + o_f}"/>          <!-- overall length 0.34 m -->
+  <xacro:property name="c_x" value="${(L + o_f - o_r) / 2.0}"/>    <!-- chassis centre ahead of rear axle -->
+  <xacro:property name="c_z" value="0.01"/>                        <!-- chassis centre above axle height -->
+  <xacro:property name="scrub" value="${(T - T_kp) / 2.0}"/>       <!-- s = 1.75 cm, king-pin to wheel centre -->
+
+  <material name="chassis_mat"><color rgba="0.10 0.35 0.75 1.0"/></material>
+  <material name="wheel_mat"><color rgba="0.05 0.05 0.05 1.0"/></material>
+  <material name="pivot_mat"><color rgba="0.7 0.7 0.7 1.0"/></material>
+  <material name="body_mat"><color rgba="0.05 0.28 0.85 1.0"/></material>
+  <material name="carbon_mat"><color rgba="0.08 0.08 0.09 1.0"/></material>
+  <material name="stripe_mat"><color rgba="0.95 0.95 0.95 1.0"/></material>
+  <material name="accent_mat"><color rgba="1.0 0.45 0.05 1.0"/></material>
+  <material name="glass_mat"><color rgba="0.04 0.05 0.10 1.0"/></material>
+  <material name="headlight_mat"><color rgba="1.0 0.95 0.55 1.0"/></material>
+  <material name="taillight_mat"><color rgba="0.9 0.05 0.05 1.0"/></material>
+
+  <!-- ===================== Links ===================== -->
+  <link name="base_link"/>
+
+  <!-- Body shape: visual only (no collision), so it can reach the wheels without touching
+       them in the physics. Positions are from the rear-axle centre (base_link), converted to
+       the chassis_link frame. Front section stays narrower than the steering sweep of the
+       front wheels; the fenders sit above the wheel tops. -->
+  <link name="chassis_link">
+    <visual name="floor">
+      <origin xyz="${0.14 - c_x} 0 ${0.005 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.34 0.13 0.03"/></geometry>
+      <material name="carbon_mat"/>
+    </visual>
+    <visual name="body">
+      <origin xyz="${0.12 - c_x} 0 ${0.0325 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.22 0.12 0.025"/></geometry>
+      <material name="body_mat"/>
+    </visual>
+    <visual name="rear_body">
+      <origin xyz="${0.015 - c_x} 0 ${0.025 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.09 0.166 0.05"/></geometry>
+      <material name="body_mat"/>
+    </visual>
+    <visual name="nose">
+      <origin xyz="${0.27 - c_x} 0 ${0.0225 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.08 0.1 0.055"/></geometry>
+      <material name="body_mat"/>
+    </visual>
+    <visual name="canopy">
+      <origin xyz="${0.135 - c_x} 0 ${0.06 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.09 0.07 0.03"/></geometry>
+      <material name="glass_mat"/>
+    </visual>
+    <visual name="stripe_l">
+      <origin xyz="${0.12 - c_x} 0.022 ${0.0455 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.22 0.012 0.002"/></geometry>
+      <material name="stripe_mat"/>
+    </visual>
+    <visual name="stripe_r">
+      <origin xyz="${0.12 - c_x} -0.022 ${0.0455 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.22 0.012 0.002"/></geometry>
+      <material name="stripe_mat"/>
+    </visual>
+    <visual name="nose_stripe">
+      <origin xyz="${0.27 - c_x} 0 ${0.0505 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.08 0.03 0.002"/></geometry>
+      <material name="stripe_mat"/>
+    </visual>
+    <visual name="splitter">
+      <origin xyz="${0.3 - c_x} 0 ${-0.008 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.03 0.13 0.004"/></geometry>
+      <material name="carbon_mat"/>
+    </visual>
+    <visual name="wing">
+      <origin xyz="${-0.02 - c_x} 0 ${0.088 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.04 0.22 0.006"/></geometry>
+      <material name="carbon_mat"/>
+    </visual>
+    <visual name="wing_lip">
+      <origin xyz="${-0.038 - c_x} 0 ${0.0925 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.004 0.22 0.004"/></geometry>
+      <material name="accent_mat"/>
+    </visual>
+    <visual name="pod_l">
+      <origin xyz="${0.125 - c_x} 0.0715 ${0.0175 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.13 0.023 0.035"/></geometry>
+      <material name="body_mat"/>
+    </visual>
+    <visual name="pod_line_l">
+      <origin xyz="${0.125 - c_x} 0.0835 ${0.02 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.13 0.002 0.008"/></geometry>
+      <material name="accent_mat"/>
+    </visual>
+    <visual name="fender_f_l">
+      <origin xyz="${0.26 - c_x} 0.085 ${0.053 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.1 0.08 0.01"/></geometry>
+      <material name="body_mat"/>
+    </visual>
+    <visual name="fender_fe_l">
+      <origin xyz="${0.26 - c_x} 0.124 ${0.053 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.1 0.002 0.01"/></geometry>
+      <material name="accent_mat"/>
+    </visual>
+    <visual name="fender_r_l">
+      <origin xyz="${0.0 - c_x} 0.085 ${0.053 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.1 0.08 0.01"/></geometry>
+      <material name="body_mat"/>
+    </visual>
+    <visual name="fender_re_l">
+      <origin xyz="${0.0 - c_x} 0.124 ${0.053 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.1 0.002 0.01"/></geometry>
+      <material name="accent_mat"/>
+    </visual>
+    <visual name="strut_l">
+      <origin xyz="${-0.02 - c_x} 0.05 ${0.0675 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.01 0.008 0.035"/></geometry>
+      <material name="carbon_mat"/>
+    </visual>
+    <visual name="endplate_l">
+      <origin xyz="${-0.02 - c_x} 0.112 ${0.085 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.05 0.004 0.03"/></geometry>
+      <material name="accent_mat"/>
+    </visual>
+    <visual name="headlight_l">
+      <origin xyz="${0.3105 - c_x} 0.032 ${0.035 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.003 0.022 0.01"/></geometry>
+      <material name="headlight_mat"/>
+    </visual>
+    <visual name="taillight_l">
+      <origin xyz="${-0.0305 - c_x} 0.06 ${0.032 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.003 0.03 0.01"/></geometry>
+      <material name="taillight_mat"/>
+    </visual>
+    <visual name="pod_r">
+      <origin xyz="${0.125 - c_x} -0.0715 ${0.0175 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.13 0.023 0.035"/></geometry>
+      <material name="body_mat"/>
+    </visual>
+    <visual name="pod_line_r">
+      <origin xyz="${0.125 - c_x} -0.0835 ${0.02 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.13 0.002 0.008"/></geometry>
+      <material name="accent_mat"/>
+    </visual>
+    <visual name="fender_f_r">
+      <origin xyz="${0.26 - c_x} -0.085 ${0.053 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.1 0.08 0.01"/></geometry>
+      <material name="body_mat"/>
+    </visual>
+    <visual name="fender_fe_r">
+      <origin xyz="${0.26 - c_x} -0.124 ${0.053 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.1 0.002 0.01"/></geometry>
+      <material name="accent_mat"/>
+    </visual>
+    <visual name="fender_r_r">
+      <origin xyz="${0.0 - c_x} -0.085 ${0.053 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.1 0.08 0.01"/></geometry>
+      <material name="body_mat"/>
+    </visual>
+    <visual name="fender_re_r">
+      <origin xyz="${0.0 - c_x} -0.124 ${0.053 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.1 0.002 0.01"/></geometry>
+      <material name="accent_mat"/>
+    </visual>
+    <visual name="strut_r">
+      <origin xyz="${-0.02 - c_x} -0.05 ${0.0675 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.01 0.008 0.035"/></geometry>
+      <material name="carbon_mat"/>
+    </visual>
+    <visual name="endplate_r">
+      <origin xyz="${-0.02 - c_x} -0.112 ${0.085 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.05 0.004 0.03"/></geometry>
+      <material name="accent_mat"/>
+    </visual>
+    <visual name="headlight_r">
+      <origin xyz="${0.3105 - c_x} -0.032 ${0.035 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.003 0.022 0.01"/></geometry>
+      <material name="headlight_mat"/>
+    </visual>
+    <visual name="taillight_r">
+      <origin xyz="${-0.0305 - c_x} -0.06 ${0.032 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.003 0.03 0.01"/></geometry>
+      <material name="taillight_mat"/>
+    </visual>
+    <visual name="windshield">
+      <origin xyz="${0.198 - c_x} 0 ${0.056 - c_z}" rpy="0 0.55 0"/>
+      <geometry><box size="0.045 0.066 0.004"/></geometry>
+      <material name="glass_mat"/>
+    </visual>
+    <visual name="intake_l">
+      <origin xyz="${0.175 - c_x} 0.0835 ${0.012 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.025 0.003 0.015"/></geometry>
+      <material name="carbon_mat"/>
+    </visual>
+    <visual name="intake_r">
+      <origin xyz="${0.175 - c_x} -0.0835 ${0.012 - c_z}" rpy="0 0 0"/>
+      <geometry><box size="0.025 0.003 0.015"/></geometry>
+      <material name="carbon_mat"/>
+    </visual>
+    <collision>
+      <geometry><box size="${c_len} ${c_w} ${c_h}"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="${m_c}"/>
+      <inertia ixx="${m_c * (c_w*c_w + c_h*c_h) / 12.0}" ixy="0" ixz="0"
+               iyy="${m_c * (c_len*c_len + c_h*c_h) / 12.0}" iyz="0"
+               izz="${m_c * (c_len*c_len + c_w*c_w) / 12.0}"/>
+    </inertial>
+  </link>
+
+  <joint name="chassis_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="chassis_link"/>
+    <origin xyz="${c_x} 0 ${c_z}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Wheel: cylinder axis along the link's y axis -->
+  <xacro:macro name="wheel_link" params="name">
+    <link name="${name}">
+      <visual>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${r_w}" length="${w_w}"/></geometry>
+        <material name="wheel_mat"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${r_w}" length="${w_w}"/></geometry>
+      </collision>
+      <inertial>
+        <mass value="${m_w}"/>
+        <inertia ixx="${m_w * (3*r_w*r_w + w_w*w_w) / 12.0}" ixy="0" ixz="0"
+                 iyy="${m_w * r_w * r_w / 2.0}" iyz="0"
+                 izz="${m_w * (3*r_w*r_w + w_w*w_w) / 12.0}"/>
+      </inertial>
+    </link>
+    <gazebo reference="${name}">
+      <mu1>1.0</mu1>
+      <mu2>1.0</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- Front corner: steering knuckle on the king-pin, wheel offset outwards by the scrub radius -->
+  <xacro:macro name="front_corner" params="side sign">
+    <link name="front_${side}_steering_link">
+      <visual>
+        <geometry><cylinder radius="0.006" length="0.03"/></geometry>
+        <material name="pivot_mat"/>
+      </visual>
+      <inertial>
+        <mass value="0.02"/>
+        <inertia ixx="2e-6" ixy="0" ixz="0" iyy="2e-6" iyz="0" izz="2e-6"/>
+      </inertial>
+    </link>
+
+    <joint name="front_${side}_steering_joint" type="revolute">
+      <parent link="base_link"/>
+      <child link="front_${side}_steering_link"/>
+      <origin xyz="${L} ${sign * T_kp / 2.0} 0" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="${-d_max}" upper="${d_max}" effort="${d_eff}" velocity="${d_rate}"/>
+      <dynamics damping="0.01" friction="0.0"/>
+    </joint>
+
+    <xacro:wheel_link name="front_${side}_wheel_link"/>
+
+    <joint name="front_${side}_wheel_joint" type="continuous">
+      <parent link="front_${side}_steering_link"/>
+      <child link="front_${side}_wheel_link"/>
+      <origin xyz="0 ${sign * scrub} 0" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <dynamics damping="0.0005" friction="0.0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="rear_wheel" params="side sign">
+    <xacro:wheel_link name="rear_${side}_wheel_link"/>
+    <joint name="rear_${side}_wheel_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="rear_${side}_wheel_link"/>
+      <origin xyz="0 ${sign * T / 2.0} 0" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit effort="${tau_max}" velocity="${w_max}"/>
+      <dynamics damping="0.001" friction="0.0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:front_corner side="left" sign="1"/>
+  <xacro:front_corner side="right" sign="-1"/>
+  <xacro:rear_wheel side="left" sign="1"/>
+  <xacro:rear_wheel side="right" sign="-1"/>
+
+  <gazebo reference="chassis_link">
+    <mu1>0.1</mu1>
+    <mu2>0.1</mu2>
+  </gazebo>
+
+  <!-- ===================== ros2_control ===================== -->
+  <ros2_control name="GazeboSimSystem" type="system">
+    <hardware>
+      <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+    </hardware>
+
+    <xacro:macro name="steer_iface" params="joint">
+      <joint name="${joint}">
+        <command_interface name="position">
+          <param name="min">${-d_max}</param>
+          <param name="max">${d_max}</param>
+        </command_interface>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+    </xacro:macro>
+
+    <xacro:macro name="drive_iface" params="joint">
+      <joint name="${joint}">
+        <command_interface name="velocity">
+          <param name="min">${-w_max}</param>
+          <param name="max">${w_max}</param>
+        </command_interface>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+    </xacro:macro>
+
+    <xacro:steer_iface joint="front_left_steering_joint"/>
+    <xacro:steer_iface joint="front_right_steering_joint"/>
+    <xacro:drive_iface joint="rear_left_wheel_joint"/>
+    <xacro:drive_iface joint="rear_right_wheel_joint"/>
+    <!-- front wheels roll freely: read only, so /joint_states (and the TF for RViz) has them -->
+    <joint name="front_left_wheel_joint"><state_interface name="position"/></joint>
+    <joint name="front_right_wheel_joint"><state_interface name="position"/></joint>
+  </ros2_control>
+
+  <gazebo>
+    <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <parameters>$(find amr_ackermann_sim)/config/gz_ros2_control.yaml</parameters>
+    </plugin>
+  </gazebo>
+
+  <!-- ===================== Sensors (section 5.2) ===================== -->
+  <!-- Mounting poses are from base_link (rear-axle centre, axle height). -->
+  <xacro:property name="cam_x" value="${L + o_f + P['camera_ahead_of_bumper']}"/>
+  <xacro:property name="cam_z" value="${P['camera_height'] - r_w}"/>
+  <xacro:property name="cam_pitch" value="${radians(P['camera_pitch_deg'])}"/>
+  <xacro:property name="us_x" value="${L + o_f + 0.006}"/>
+  <xacro:property name="us_z" value="${P['ultrasonic_height'] - r_w}"/>
+
+  <xacro:macro name="tiny_inertial">
+    <inertial>
+      <mass value="0.005"/>
+      <inertia ixx="1e-7" ixy="0" ixz="0" iyy="1e-7" iyz="0" izz="1e-7"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- Front camera on a mast + short forward arm at the tip of the nose (height and tilt from
+       parameters.yaml). No part of the car is in view. Use the SAME height and tilt on the
+       real car. -->
+  <link name="camera_link">
+    <visual name="camera_body">
+      <geometry><box size="0.02 0.035 0.02"/></geometry>
+      <material name="carbon_mat"/>
+    </visual>
+    <visual name="camera_lens">
+      <origin xyz="0.011 0 0" rpy="0 ${pi/2} 0"/>
+      <geometry><cylinder radius="0.006" length="0.004"/></geometry>
+      <material name="glass_mat"/>
+    </visual>
+    <xacro:tiny_inertial/>
+  </link>
+  <joint name="camera_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_link"/>
+    <origin xyz="${cam_x} 0 ${cam_z}" rpy="0 ${cam_pitch} 0"/>
+  </joint>
+  <link name="camera_mast_link">
+    <visual name="mast">
+      <geometry><box size="0.008 0.008 ${cam_z - 0.05}"/></geometry>
+      <material name="carbon_mat"/>
+    </visual>
+    <xacro:tiny_inertial/>
+  </link>
+  <link name="camera_arm_link">
+    <visual name="arm">
+      <geometry><box size="0.03 0.008 0.006"/></geometry>
+      <material name="carbon_mat"/>
+    </visual>
+    <xacro:tiny_inertial/>
+  </link>
+  <joint name="camera_arm_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_arm_link"/>
+    <origin xyz="${L + o_f + 0.003} 0 ${cam_z + 0.002}" rpy="0 0 0"/>
+  </joint>
+  <joint name="camera_mast_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_mast_link"/>
+    <origin xyz="${L + o_f - 0.01} 0 ${(cam_z + 0.05) / 2.0}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- HC-SR04 style ultrasonic sensor on the front bumper (origin = front face) -->
+  <link name="ultrasonic_link">
+    <visual name="us_board">
+      <origin xyz="-0.004 0 0" rpy="0 0 0"/>
+      <geometry><box size="0.003 0.045 0.02"/></geometry>
+      <material name="body_mat"/>
+    </visual>
+    <visual name="us_tx">
+      <origin xyz="-0.0025 0.013 0" rpy="0 ${pi/2} 0"/>
+      <geometry><cylinder radius="0.008" length="0.004"/></geometry>
+      <material name="stripe_mat"/>
+    </visual>
+    <visual name="us_rx">
+      <origin xyz="-0.0025 -0.013 0" rpy="0 ${pi/2} 0"/>
+      <geometry><cylinder radius="0.008" length="0.004"/></geometry>
+      <material name="stripe_mat"/>
+    </visual>
+    <xacro:tiny_inertial/>
+  </link>
+  <joint name="ultrasonic_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="ultrasonic_link"/>
+    <origin xyz="${us_x} 0 ${us_z}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- IMU (MPU6050) on the chassis centre line -->
+  <link name="imu_link">
+    <xacro:tiny_inertial/>
+  </link>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="${P['imu_x']} 0 0.02" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Camera (values from parameters.yaml: camera_*) -->
+  <gazebo reference="camera_link">
+    <sensor name="front_camera" type="camera">
+      <always_on>true</always_on>
+      <update_rate>${P['camera_rate']}</update_rate>
+      <topic>camera/image_raw</topic>
+      <gz_frame_id>camera_link</gz_frame_id>
+      <camera>
+        <camera_info_topic>camera/camera_info</camera_info_topic>
+        <horizontal_fov>${radians(P['camera_hfov_deg'])}</horizontal_fov>
+        <image><width>${P['camera_image_width']}</width><height>${P['camera_image_height']}</height><format>R8G8B8</format></image>
+        <clip><near>0.02</near><far>30</far></clip>
+        <!-- does not see visuals with visibility flag 2 (the film of the friction patch, the
+             pictures of the task panel) -->
+        <visibility_mask>4294967293</visibility_mask>
+        <!-- OV5647 (Raspberry Pi Camera v1.3) look: sensor noise ~3/255 per pixel and the
+             mild barrel distortion of the stock lens (Brown model, same values are used by
+             the lane detector to undo it) -->
+        <noise><type>gaussian</type><mean>0.0</mean><stddev>${P['camera_noise_std']}</stddev></noise>
+        <distortion>
+          <k1>${P['camera_k1']}</k1><k2>${P['camera_k2']}</k2><k3>${P['camera_k3']}</k3>
+          <p1>${P['camera_p1']}</p1><p2>${P['camera_p2']}</p2>
+          <center>0.5 0.5</center>
+        </distortion>
+      </camera>
+    </sensor>
+  </gazebo>
+
+  <!-- Ultrasonic: narrow beam modelled by a fan of rays (parameters.yaml: ultrasonic_*). The fan
+       is wider than the beam, so that ultrasonic_sensor can turn the beam to the side
+       (a switch in the task panel). -->
+  <xacro:property name="us_step" value="${P['ultrasonic_fov_deg'] / (P['ultrasonic_rays'] - 1)}"/>
+  <xacro:property name="us_extra" value="${int(P['ultrasonic_max_yaw_deg'] / us_step)}"/>
+  <xacro:property name="us_half" value="${radians(P['ultrasonic_fov_deg'] / 2 + us_extra * us_step)}"/>
+  <gazebo reference="ultrasonic_link">
+    <sensor name="ultrasonic" type="gpu_lidar">
+      <always_on>true</always_on>
+      <update_rate>${P['ultrasonic_rate']}</update_rate>
+      <topic>ultrasonic/scan</topic>
+      <gz_frame_id>ultrasonic_link</gz_frame_id>
+      <lidar>
+        <scan>
+          <horizontal><samples>${P['ultrasonic_rays'] + 2 * us_extra}</samples><resolution>1</resolution>
+            <min_angle>${-us_half}</min_angle><max_angle>${us_half}</max_angle></horizontal>
+          <vertical><samples>1</samples><resolution>1</resolution>
+            <min_angle>0</min_angle><max_angle>0</max_angle></vertical>
+        </scan>
+        <range><min>${P['ultrasonic_min_range']}</min><max>${P['ultrasonic_max_range']}</max><resolution>0.003</resolution></range>
+        <!-- like the camera: does not see the friction film and the pictures (flag 2) -->
+        <visibility_mask>4294967293</visibility_mask>
+        <noise><type>gaussian</type><mean>0.0</mean><stddev>${P['ultrasonic_noise_std']}</stddev></noise>
+      </lidar>
+    </sensor>
+  </gazebo>
+
+  <!-- IMU: MPU6050-like noise (parameters.yaml: imu_*) -->
+  <xacro:macro name="imu_noise" params="std bias bias_std">
+    <noise type="gaussian"><mean>0</mean><stddev>${std}</stddev>
+      <bias_mean>${bias}</bias_mean><bias_stddev>${bias_std}</bias_stddev></noise>
+  </xacro:macro>
+  <gazebo reference="imu_link">
+    <sensor name="imu" type="imu">
+      <always_on>true</always_on>
+      <update_rate>${P['imu_rate']}</update_rate>
+      <topic>imu</topic>
+      <gz_frame_id>imu_link</gz_frame_id>
+      <imu>
+        <angular_velocity>
+          <x><xacro:imu_noise std="${P['imu_gyro_noise_std']}" bias="${P['imu_gyro_bias']}" bias_std="${P['imu_gyro_bias_std']}"/></x>
+          <y><xacro:imu_noise std="${P['imu_gyro_noise_std']}" bias="${P['imu_gyro_bias']}" bias_std="${P['imu_gyro_bias_std']}"/></y>
+          <z><xacro:imu_noise std="${P['imu_gyro_noise_std']}" bias="${P['imu_gyro_bias']}" bias_std="${P['imu_gyro_bias_std']}"/></z>
+        </angular_velocity>
+        <linear_acceleration>
+          <x><xacro:imu_noise std="${P['imu_accel_noise_std']}" bias="${P['imu_accel_bias']}" bias_std="${P['imu_accel_bias_std']}"/></x>
+          <y><xacro:imu_noise std="${P['imu_accel_noise_std']}" bias="${P['imu_accel_bias']}" bias_std="${P['imu_accel_bias_std']}"/></y>
+          <z><xacro:imu_noise std="${P['imu_accel_noise_std']}" bias="${P['imu_accel_bias']}" bias_std="${P['imu_accel_bias_std']}"/></z>
+        </linear_acceleration>
+      </imu>
+    </sensor>
+  </gazebo>
+
+  <!-- Ground truth pose, only for checking the localization (not a real sensor) -->
+  <gazebo>
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>world</odom_frame>
+      <robot_base_frame>base_link</robot_base_frame>
+      <odom_topic>ground_truth/odom</odom_topic>
+      <odom_publish_frequency>30</odom_publish_frequency>
+      <dimensions>2</dimensions>
+    </plugin>
+  </gazebo>
+
+</robot>

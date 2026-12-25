@@ -1,0 +1,44 @@
+// Node / topic graph (section 5.6). Render: dot -Tpng architecture.dot -o architecture.png
+digraph amr {
+  rankdir=LR; nodesep=0.25; ranksep=0.55; fontname="Helvetica";
+  node [fontname="Helvetica", fontsize=11];
+  edge [fontname="Helvetica", fontsize=9, color="#555555"];
+
+  subgraph cluster_gz { label="Gazebo (simulated car + test hall)"; style=rounded; color="#999999";
+    gz [label="gz sim\ncamera, IMU, ultrasonic rays,\nwheel joints (gz_ros2_control)", shape=box, style="rounded,filled", fillcolor="#eeeeee"]; }
+
+  node [shape=ellipse, style=filled, fillcolor="#dbe9f6"];
+  bridge [label="ros_gz_bridge"];
+  subgraph cluster_sense { label="Sensors (5.2)"; style=rounded; color="#7aa6d6";
+    us [label="ultrasonic_sensor\n(HC-SR04 worst case)"]; enc [label="wheel_encoders"];
+    imu [label="imu_sensor\n(adds the vibration)"]; }
+  subgraph cluster_perc { label="Perception (5.3)"; labelloc=b; style=rounded; color="#7aa6d6";
+    lane [label="lane_detector\n(OpenCV)"]; obst [label="obstacle_detector"]; }
+  subgraph cluster_loc { label="Localization (5.4)"; style=rounded; color="#7aa6d6";
+    ekf [label="ekf_localization"]; }
+  subgraph cluster_ctrl { label="Control (5.5)"; style=rounded; color="#d69a5a";
+    drv [label="autonomous_driver\nlane path + Pure Pursuit\n+ PI speed + task logic", fillcolor="#fbe3cc"];
+    vc [label="vehicle_controller\n(Ackermann + differential)", fillcolor="#fbe3cc"]; }
+  panel [label="task_panel\n(Start Task 1 / 2, Stop,\ndisturbance switches)", fillcolor="#e6f4e6"];
+  cm [label="controller_manager\n(position + velocity\ncontrollers)"];
+
+  gz -> bridge [label="gz topics"];
+  bridge -> lane [label="/camera/image_raw"];
+  bridge -> us [label="/ultrasonic/scan"];
+  bridge -> imu [label="/imu/gazebo"];
+  imu -> ekf [label="/imu/data_raw"];
+  cm -> enc [label="/joint_states"];
+  us -> obst [label="/ultrasonic/range"];
+  enc -> ekf [label="/odom/wheel"];
+  enc -> drv [label="/odom/wheel (speed)"];
+  ekf -> drv [label="/odom/filtered"];
+  ekf -> obst [label="/odom/filtered (to both)"];
+  lane -> drv [label="/lane/measurement\n(offset, heading, width, image time)\n/lane/tape_end, /lane/valid"];
+  obst -> drv [label="/obstacle/distance"];
+  drv -> vc [label="/velocity, /steering_angle"];
+  vc -> cm [label="/forward_position_controller/commands,\n/forward_velocity_controller/commands"];
+  cm -> gz [xlabel="joint commands"];
+  panel -> drv [label="/task/start"];
+  panel -> lane [label="/task/start (reset), /camera/calibrate", style=dashed];
+  panel -> gz [label="set_pose (put the car back)", style=dashed];
+}
