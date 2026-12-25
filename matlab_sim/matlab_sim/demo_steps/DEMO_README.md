@@ -1,0 +1,13 @@
+# Live Defense Demo Cheat Sheet (`matlab_sim/demo_steps/`)
+
+Run each script in order from MATLAB (`step1` through `step7`). All scripts automatically add `matlab_sim/` to the MATLAB path.
+
+| Step | Script | Expected Output | Talking Point for TA / Professor |
+| :--- | :--- | :--- | :--- |
+| **1** | `step1_run_task1_baseline.m` | `5.00 s`, bumper `10.406 m`, max lat err `0.07 cm`, **`0` tape touches**, EKF err `0.001 m` | *"This is our standalone Task 1 baseline at `3.0 m/s` using exact ROS 2 parameters and noise; our 5-state EKF + IMU heading-hold keeps lateral error under `1 mm` with zero tape touches."* |
+| **2** | `step2_run_task2_baseline.m` | `9.34 s`, bumper `10.426 m`, max err `7.93 cm`, **`0` outer touches**, min obs clearance `6.09 cm`, EKF err `0.003 m` | *"Here we stress-test Task 2 with worst-case HC-SR04 dropouts (`0.05`–`0.90` + angle loss) and `2%` ghost readings; the 3-sample median filter and 3-hit confirmation trigger smooth S-curve lane switches with `0` boundary touches."* |
+| **3** | `step3_compare_kinematic_vs_dynamic.m` | T1 `4.96 s` / T2 `9.30 s` (Dynamic) vs `5.00 s` / `9.34 s` (Kinematic); `0` touches | *"We extracted the exact URDF inertial tensors (`1.805 kg`), joint damping, and `mu = 0.6` floor friction from `ref_ros2/`. Both models overlap because our `2.0 m/s²` PI ramp stays safely below the granite slip limit (`5.89 m/s²`)."* |
+| **4** | `step4_camera_perception_demo.m` | Static: `-3.56 cm`, `-1.50°` (truth `-3.57 cm`, `-1.50°`); Closed-loop: `5.00 s`, max err `0.03 cm`, `0` touches | *"Beyond feature-level checks, we built a synthetic `640×480` camera pipeline with Brown barrel distortion and `0.012` pixel noise, extracting lane offset and heading via undistortion, ground projection, and `polyfit`."* |
+| **5** | `step5_verify_simulink_model.m` | `0` algebraic loops, `0` unconnected ports; T1 `5.01 s`, T2 `9.36 s`, `0` touches | *"Our multi-rate Simulink model (`100 Hz` plant/EKF, `50 Hz` controller, `30 Hz` camera, `16 Hz` ultrasonic) matches the MATLAB scripts; the `~5 cm` overrun difference comes from the explicit `Rate Transition` + `Unit Delay` step."* |
+| **6** | `step6_show_simscape_3d_task1.m` | Opens Mechanics Explorer for Task 1 (`y = 2.0 m` lane) | *"Simscape Multibody replays the exact logged trajectory from `amr_ackermann_sim.slx` with true chassis, wheel, and sensor dimensions."* |
+| **7** | `step7_show_simscape_3d_task2.m` | Opens Mechanics Explorer for Task 2 (`y = 0.0 m`, rotated `30°` boxes) | *"In Task 2 3D playback you can see the Ackermann front steering knuckles and S-curve lane switches cleanly clearing both rotated `30 cm` obstacles."* |
